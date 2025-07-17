@@ -3,7 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\LoginController;
 use App\Http\Controllers\AuthController;
-use App\Http\Controllers\tacheController;
+use App\Http\Controllers\TacheController;
 use App\Http\Controllers\NotificationController;
 
 // Routes publiques
@@ -65,12 +65,17 @@ Route::middleware(['auth'])->group(function () {
     Route::delete('/commentaires/{commentaire}', [TacheController::class, 'supprimerCommentaire'])->name('taches.commentaires.destroy');
     Route::delete('/commentaires/{commentaire}/supprimer', [TacheController::class, 'supprimerCommentaire'])->name('taches.commentaires.supprimer');
     
+    // Routes des notifications - CORRIGÉES
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
     Route::patch('/notifications/{notification}/lue', [NotificationController::class, 'marquerCommeLue'])->name('notifications.marquerCommeLue');
     Route::patch('/notifications/toutes-lues', [NotificationController::class, 'marquerToutesCommeLues'])->name('notifications.marquerToutesCommeLues');
     Route::delete('/notifications/{notification}', [NotificationController::class, 'supprimer'])->name('notifications.supprimer');
     Route::delete('/notifications/toutes-lues', [NotificationController::class, 'supprimerToutesLues'])->name('notifications.supprimerToutesLues');
     
-    // Route API pour les notifications non lues (utilisée par JavaScript)
-    Route::get('/api/notifications/non-lues', [NotificationController::class, 'nonLues']);
+    // Routes API pour les notifications - AJOUTÉES ET CORRIGÉES
+    Route::get('/api/notifications/non-lues', [NotificationController::class, 'nonLues'])->name('api.notifications.non-lues');
+    Route::get('/notifications/non-lues', [NotificationController::class, 'nonLues'])->name('notifications.non-lues');
 });
+
+// Route de test (à supprimer en production)
+Route::get('/test-notification', [NotificationController::class, 'test'])->middleware('auth');

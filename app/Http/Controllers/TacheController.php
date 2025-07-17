@@ -93,7 +93,7 @@ class TacheController extends Controller
     {
         // Vérifier les permissions d'accès
         if (!$this->peutVoirTache($tache)) {
-            abort(403, 'Accès non autorisé');
+            return redirect()->route('dashboard')->with('error', 'Accès non autorisé');
         }
 
         // Charger toutes les relations nécessaires
@@ -118,7 +118,7 @@ class TacheController extends Controller
     public function edit(Tache $tache)
     {
         if ($tache->id_user != Auth::id()) {
-            abort(403, 'Seul le créateur peut modifier cette tâche');
+            return redirect()->route('dashboard')->with('error', 'Vous n\'êtes pas autorisé à modifier cette tâche.');
         }
 
         $users = User::all();
@@ -128,7 +128,7 @@ class TacheController extends Controller
     public function update(Request $request, Tache $tache)
     {
         if ($tache->id_user != Auth::id()) {
-            abort(403, 'Seul le créateur peut modifier cette tâche');
+            return redirect()->route('dashboard')->with('error', 'Vous n\'êtes pas autorisé à modifier cette tâche.');
         }
 
         $request->validate([
@@ -174,7 +174,7 @@ class TacheController extends Controller
     public function destroy(Tache $tache)
     {
         if ($tache->id_user != Auth::id()) {
-            abort(403, 'Seul le créateur peut supprimer cette tâche');
+            return redirect()->route('dashboard')->with('error', 'Seul le créateur peut supprimer cette tâche');
         }
 
         foreach ($tache->documents as $document) {
@@ -268,7 +268,7 @@ class TacheController extends Controller
     {
         // Vérifier les permissions : créateur, assigné ou membre peuvent ajouter des documents
         if (!$this->peutAjouterDocuments($tache)) {
-            abort(403, 'Accès non autorisé');
+            return redirect()->route('dashboard')->with('error', 'Accès non autorisé');
         }
 
         $request->validate([
@@ -315,7 +315,7 @@ class TacheController extends Controller
     {
         // Seul l'assigné peut gérer l'équipe
         if ($tache->assigned_to != Auth::id()) {
-            abort(403, 'Seul l\'assigné peut gérer l\'équipe');
+            return redirect()->route('dashboard')->with('error', 'Seul l\'assigné peut gérer l\'équipe');
         }
 
         $request->validate([
@@ -351,7 +351,7 @@ class TacheController extends Controller
     {
         // Seul l'assigné peut gérer l'équipe
         if ($tache->assigned_to != Auth::id()) {
-            abort(403, 'Seul l\'assigné peut gérer l\'équipe');
+            return redirect()->route('dashboard')->with('error', 'Seul l\'assigné peut gérer l\'équipe');
         }
 
         TacheEquipe::where('tache_id', $tache->id)
@@ -373,7 +373,7 @@ class TacheController extends Controller
     {
         // Seul l'assigné peut demander des ressources
         if ($tache->assigned_to != Auth::id()) {
-            abort(403, 'Seul l\'assigné peut demander des ressources');
+            return redirect()->route('dashboard')->with('error', 'Seul l\'assigné peut demander des ressources');
         }
 
         $request->validate([
@@ -415,7 +415,7 @@ class TacheController extends Controller
     {
         // Seul le créateur peut gérer les ressources
         if ($tache->id_user != Auth::id()) {
-            abort(403, 'Seul le créateur peut gérer les ressources');
+            return redirect()->route('dashboard')->with('error', 'Seul le créateur peut gérer les ressources');
         }
 
         $request->validate([
@@ -469,7 +469,8 @@ class TacheController extends Controller
         $tache = $document->tache;
 
         if ($tache->id_user != Auth::id() && $document->uploaded_by != Auth::id()) {
-            abort(403, 'Accès non autorisé');
+            return redirect()->route('dashboard')->with('error', 'Accès non autorisé');
+            
         }
 
         Storage::disk('public')->delete($document->chemin_fichier);
@@ -481,7 +482,7 @@ class TacheController extends Controller
     public function ajouterCommentaire(Request $request, Tache $tache)
     {
         if (!$this->peutCommenter($tache)) {
-            abort(403, 'Accès non autorisé');
+            return redirect()->route('dashboard')->with('error', 'Accès non autorisé');
         }
 
         $request->validate([
@@ -517,7 +518,7 @@ class TacheController extends Controller
     public function supprimerCommentaire(TacheCommentaire $commentaire)
     {
         if ($commentaire->user_id != Auth::id()) {
-            abort(403, 'Seul l\'auteur peut supprimer ce commentaire');
+            return redirect()->route('dashboard')->with('error', 'Seul l\'auteur peut supprimer ce commentaire');
         }
 
         $commentaire->delete();

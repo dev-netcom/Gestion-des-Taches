@@ -1,8 +1,7 @@
-{{-- resources/views/components/notification-dropdown.blade.php --}}
 <div class="dropdown">
     <button class="btn btn-outline-primary position-relative" type="button" id="notificationDropdown" data-bs-toggle="dropdown" aria-expanded="false">
         <i class="fas fa-bell"></i>
-        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" id="notificationCount" style="display: none;">
+        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" id="notificationCount" style="display: none; font-size: 0.7rem; min-width: 18px; height: 18px; line-height: 18px; padding: 0;">
             0
         </span>
     </button>
@@ -12,7 +11,7 @@
             <div class="dropdown-header d-flex justify-content-between align-items-center">
                 <span>Notifications</span>
                 <div>
-                    <button class="btn btn-sm btn-outline-primary" onclick="notificationDropdownManager.marquerToutesCommeLues()" title="Marquer toutes comme lues">
+                    <button class="btn btn-sm btn-outline-primary" onclick="marquerToutesCommeLues()" title="Marquer toutes comme lues">
                         <i class="fas fa-check-double"></i>
                     </button>
                     <a href="{{ route('notifications.index') }}" class="btn btn-sm btn-outline-secondary" title="Voir toutes les notifications">
@@ -24,7 +23,12 @@
         <li><hr class="dropdown-divider"></li>
         
         <div id="notificationsList">
-            <!-- Les notifications seront chargées ici par JavaScript -->
+            <li>
+                <div class="dropdown-item-text text-center text-muted p-3">
+                    <i class="fas fa-spinner fa-spin"></i><br>
+                    Chargement...
+                </div>
+            </li>
         </div>
         
         <li><hr class="dropdown-divider"></li>
@@ -37,72 +41,150 @@
 </div>
 
 <script>
-let notificationDropdownManager = {
-    notificationCheckInterval: null,
-    lastNotificationCount: 0,
+// Gestionnaire unifié des notifications
+window.NotificationManager = {
+    notificationCount: 0,
+    initialized: false,
+    
+    // Configuration
+    config: {
+        updateInterval: 30000, // 30 secondes
+        maxNotificationsInDropdown: 5,
+        maxNotificationsInDashboard: 3
+    },
     
     init: function() {
+        if (this.initialized) {
+            console.log('🔔 Gestionnaire déjà initialisé');
+            return;
+        }
+        
+        console.log('🔔 Initialisation du gestionnaire unifié de notifications');
+        
+        // Vérifier la présence du token CSRF
+        if (!this.getCsrfToken()) {
+            console.error('❌ Token CSRF introuvable - ajoutez <meta name="csrf-token" content="{{ csrf_token() }}"> dans votre layout');
+            return;
+        }
+        
+        this.initialized = true;
         this.chargerNotifications();
         this.demarrerVerificationPeriodique();
         this.configurerEvenements();
-        this.configurerSynchronisation();
+    },
+    
+    getCsrfToken: function() {
+        const tokenElement = document.querySelector('meta[name="csrf-token"]');
+        return tokenElement ? tokenElement.getAttribute('content') : null;
     },
     
     chargerNotifications: function() {
-        fetch('/api/notifications/non-lues', {
+        console.log('📡 Chargement des notifications...');
+        
+        const token = this.getCsrfToken();
+        if (!token) {
+            console.error('❌ Token CSRF non disponible');
+            this.afficherErreurDropdown();
+            return;
+        }
+        
+        fetch('{{ route('notifications.non-lues') }}', {
             method: 'GET',
             headers: {
-                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
+                'X-CSRF-TOKEN': token,
                 'Accept': 'application/json',
+                'Content-Type': 'application/json'
+            }
+        })
+        .then(response => {
+            console.log('📡 Réponse reçue:', response.status);
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+            return response.json();
+        })
+        .then(data => {
+            console.log('📊 Données reçues:', data);
+            this.mettreAJourBadge(data.count);
+            this.mettreAJourDropdown(data.notifications);
+            this.mettreAJourDashboard(data.notifications, data.count);
+            this.synchroniserCompteurs();
+        })
+        .catch(error => {
+            console.error('❌ Erreur lors du chargement des notifications:', error);
+            this.chargerNotificationsAlternative();
+        });
+    },
+    
+    chargerNotificationsAlternative: function() {
+        console.log('🔄 Tentative de chargement alternatif...');
+        
+        const token = this.getCsrfToken();
+        if (!token) {
+            this.afficherErreurDropdown();
+            return;
+        }
+        
+        fetch('/notifications/non-lues', {
+            method: 'GET',
+            headers: {
+                'X-CSRF-TOKEN': token,
+                'Accept': 'application/json'
             }
         })
         .then(response => response.json())
         .then(data => {
-            this.mettreAJourDropdown(data);
-            this.synchroniserAvecDashboard(data);
+            console.log('📊 Données alternatives reçues:', data);
+            this.mettreAJourBadge(data.count);
+            this.mettreAJourDropdown(data.notifications);
+            this.mettreAJourDashboard(data.notifications, data.count);
         })
         .catch(error => {
-            console.error('Erreur lors du chargement des notifications:', error);
+            console.error('❌ Erreur alternative:', error);
+            this.afficherErreurDropdown();
         });
     },
     
-    mettreAJourDropdown: function(data) {
-        const count = data.count;
-        const notifications = data.notifications;
+    mettreAJourBadge: function(count) {
+        console.log('🔔 Mise à jour du badge:', count);
         
-        // Mettre à jour le compteur avec animation
-        const countBadge = document.getElementById('notificationCount');
-        const currentCount = parseInt(countBadge.textContent) || 0;
-        
-        if (count > 0) {
-            countBadge.textContent = count > 99 ? '99+' : count;
-            countBadge.style.display = 'block';
-            
-            // Animation si nouvelles notifications
-            if (count > currentCount) {
-                countBadge.classList.add('notification-pulse');
-                setTimeout(() => {
-                    countBadge.classList.remove('notification-pulse');
-                }, 1000);
-                
-                // Notification sonore ou visuelle pour nouvelles notifications
-                this.notifierNouvellesNotifications(count - currentCount);
-            }
-        } else {
-            countBadge.style.display = 'none';
+        const badge = document.getElementById('notificationCount');
+        if (!badge) {
+            console.warn('⚠️ Badge dropdown introuvable');
+            return;
         }
         
-        this.lastNotificationCount = count;
+        this.notificationCount = count;
         
-        // Mettre à jour la liste
-        const notificationsList = document.getElementById('notificationsList');
-        notificationsList.innerHTML = '';
+        if (count > 0) {
+            badge.textContent = count > 99 ? '99+' : count.toString();
+            badge.style.display = 'inline-block';
+            
+            // Animation si nouvelles notifications
+            if (count > (this.lastCount || 0)) {
+                this.animerBadge(badge);
+            }
+        } else {
+            badge.style.display = 'none';
+        }
         
-        if (notifications.length > 0) {
-            notifications.slice(0, 5).forEach(notification => {
-                const notificationItem = document.createElement('li');
-                notificationItem.innerHTML = `
-                    <div class="dropdown-item-text notification-item p-3 border-bottom ${notification.read_at ? '' : 'bg-light'}">
+        this.lastCount = count;
+    },
+    
+    mettreAJourDropdown: function(notifications) {
+        const container = document.getElementById('notificationsList');
+        if (!container) {
+            console.warn('⚠️ Container dropdown introuvable');
+            return;
+        }
+        
+        container.innerHTML = '';
+        
+        if (notifications && notifications.length > 0) {
+            notifications.slice(0, this.config.maxNotificationsInDropdown).forEach(notification => {
+                const item = document.createElement('li');
+                item.innerHTML = `
+                    <div class="dropdown-item-text notification-item p-3 border-bottom ${!notification.lu ? 'bg-light' : ''}">
                         <div class="d-flex align-items-start">
                             <div class="me-3">
                                 <i class="${this.getNotificationIcon(notification.type)}"></i>
@@ -114,18 +196,16 @@ let notificationDropdownManager = {
                                 </div>
                             </div>
                             <div class="ms-2">
-                                ${notification.url ? `<a href="${notification.url}" class="btn btn-sm btn-outline-primary" onclick="notificationDropdownManager.marquerCommeLue(${notification.id})"><i class="fas fa-eye"></i></a>` : ''}
-                                <button class="btn btn-sm btn-outline-secondary" onclick="notificationDropdownManager.marquerCommeLue(${notification.id})" title="Marquer comme lu">
-                                    <i class="fas fa-check"></i>
-                                </button>
+                                ${notification.url ? `<a href="${notification.url}" class="btn btn-sm btn-outline-primary" onclick="NotificationManager.marquerCommeLue(${notification.id})"><i class="fas fa-eye"></i></a>` : ''}
+                                ${!notification.lu ? `<button class="btn btn-sm btn-outline-secondary" onclick="NotificationManager.marquerCommeLue(${notification.id})" title="Marquer comme lu"><i class="fas fa-check"></i></button>` : ''}
                             </div>
                         </div>
                     </div>
                 `;
-                notificationsList.appendChild(notificationItem);
+                container.appendChild(item);
             });
         } else {
-            notificationsList.innerHTML = `
+            container.innerHTML = `
                 <li>
                     <div class="dropdown-item-text text-center text-muted p-3">
                         <i class="fas fa-bell-slash"></i><br>
@@ -136,177 +216,167 @@ let notificationDropdownManager = {
         }
     },
     
-    synchroniserAvecDashboard: function(data) {
-        // Déclencher un événement personnalisé pour synchroniser avec le dashboard
-        const event = new CustomEvent('notificationsUpdated', {
-            detail: { 
-                count: data.count, 
-                notifications: data.notifications,
-                timestamp: new Date().toISOString()
-            }
-        });
-        document.dispatchEvent(event);
-        
-        // Mettre à jour directement le badge du dashboard si disponible
+    mettreAJourDashboard: function(notifications, count) {
+        // Mettre à jour le badge du dashboard
         const dashboardBadge = document.getElementById('notificationsBadge');
         if (dashboardBadge) {
-            if (data.count > 0) {
-                dashboardBadge.textContent = data.count > 99 ? '99+' : data.count;
+            if (count > 0) {
+                dashboardBadge.textContent = count > 99 ? '99+' : count.toString();
                 dashboardBadge.style.display = 'inline-block';
             } else {
                 dashboardBadge.style.display = 'none';
             }
         }
+        
+        // Mettre à jour la section notifications récentes
+        const container = document.getElementById('notificationsRecentes');
+        if (container && notifications) {
+            if (notifications.length > 0) {
+                container.innerHTML = notifications.slice(0, this.config.maxNotificationsInDashboard).map(notification => `
+                    <div class="alert alert-info alert-dismissible fade show" role="alert">
+                        <i class="${this.getNotificationIcon(notification.type)} me-2"></i>
+                        ${notification.message}
+                        <small class="text-muted ms-2">${this.timeAgo(notification.created_at)}</small>
+                        ${notification.url ? `<a href="${notification.url}" class="btn btn-sm btn-outline-primary ms-2" onclick="NotificationManager.marquerCommeLue(${notification.id})">Voir</a>` : ''}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                `).join('');
+            } else {
+                container.innerHTML = '<p class="text-muted mb-0">Aucune nouvelle notification</p>';
+            }
+        }
     },
     
-    configurerSynchronisation: function() {
-        // Écouter les événements de synchronisation depuis le dashboard
-        document.addEventListener('dashboardNotificationsRequest', () => {
-            this.chargerNotifications();
-        });
+    synchroniserCompteurs: function() {
+        // Synchroniser tous les compteurs
+        const dropdownBadge = document.getElementById('notificationCount');
+        const dashboardBadge = document.getElementById('notificationsBadge');
         
-        // Synchroniser quand le dropdown est ouvert
-        document.getElementById('notificationDropdown').addEventListener('show.bs.dropdown', () => {
-            this.chargerNotifications();
-        });
+        if (dropdownBadge && dashboardBadge) {
+            const count = this.notificationCount;
+            const displayText = count > 99 ? '99+' : count.toString();
+            
+            if (count > 0) {
+                dropdownBadge.textContent = displayText;
+                dropdownBadge.style.display = 'inline-block';
+                dashboardBadge.textContent = displayText;
+                dashboardBadge.style.display = 'inline-block';
+            } else {
+                dropdownBadge.style.display = 'none';
+                dashboardBadge.style.display = 'none';
+            }
+        }
+    },
+    
+    animerBadge: function(badge) {
+        // Animation de pulsation
+        badge.style.animation = 'none';
+        badge.offsetHeight; // Force reflow
+        badge.style.animation = 'badgePulse 1s ease-in-out';
+        
+        // Animation de l'icône
+        const icon = document.querySelector('#notificationDropdown .fa-bell');
+        if (icon) {
+            icon.style.animation = 'bellShake 0.5s ease-in-out';
+            setTimeout(() => {
+                icon.style.animation = '';
+            }, 500);
+        }
+    },
+    
+    afficherErreurDropdown: function() {
+        const container = document.getElementById('notificationsList');
+        if (container) {
+            container.innerHTML = `
+                <li>
+                    <div class="dropdown-item-text text-center text-danger p-3">
+                        <i class="fas fa-exclamation-triangle"></i><br>
+                        Erreur de chargement
+                        <br>
+                        <button class="btn btn-sm btn-outline-danger mt-2" onclick="NotificationManager.chargerNotifications()">
+                            <i class="fas fa-redo"></i> Réessayer
+                        </button>
+                    </div>
+                </li>
+            `;
+        }
     },
     
     demarrerVerificationPeriodique: function() {
-        // Vérifier les nouvelles notifications toutes les 30 secondes
-        this.notificationCheckInterval = setInterval(() => {
+        setInterval(() => {
             this.chargerNotifications();
-        }, 30000);
+        }, this.config.updateInterval);
     },
     
     configurerEvenements: function() {
-        // Écouter les événements de fermeture de la page
-        window.addEventListener('beforeunload', () => {
-            if (this.notificationCheckInterval) {
-                clearInterval(this.notificationCheckInterval);
-            }
-        });
+        // Recharger quand le dropdown s'ouvre
+        const dropdownButton = document.getElementById('notificationDropdown');
+        if (dropdownButton) {
+            dropdownButton.addEventListener('show.bs.dropdown', () => {
+                this.chargerNotifications();
+            });
+        }
         
-        // Écouter les changements de focus de la page
+        // Recharger quand la page redevient visible
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) {
-                // Recharger les notifications quand la page redevient visible
                 this.chargerNotifications();
             }
         });
     },
     
-    notifierNouvellesNotifications: function(count) {
-        // Notification visuelle discrète
-        const notification = document.createElement('div');
-        notification.className = 'alert alert-info position-fixed';
-        notification.style.cssText = `
-            top: 20px;
-            right: 20px;
-            z-index: 9999;
-            width: 300px;
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-            border-left: 4px solid #0dcaf0;
-        `;
-        notification.innerHTML = `
-            <div class="d-flex align-items-center">
-                <i class="fas fa-bell me-2"></i>
-                <span>Vous avez ${count} nouvelle${count > 1 ? 's' : ''} notification${count > 1 ? 's' : ''}</span>
-                <button type="button" class="btn-close ms-auto" onclick="this.parentElement.parentElement.remove()"></button>
-            </div>
-        `;
-        
-        document.body.appendChild(notification);
-        
-        // Supprimer automatiquement après 5 secondes
-        setTimeout(() => {
-            if (notification.parentElement) {
-                notification.remove();
-            }
-        }, 5000);
-    },
-    
     marquerCommeLue: function(notificationId) {
+        const token = this.getCsrfToken();
+        if (!token) {
+            console.error('❌ Token CSRF non disponible pour marquer comme lu');
+            return;
+        }
+        
         fetch(`/notifications/${notificationId}/lue`, {
             method: 'PATCH',
             headers: {
-                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
+                'X-CSRF-TOKEN': token,
                 'Content-Type': 'application/json',
             }
         })
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                // Recharger les notifications
-                this.chargerNotifications();
-                
-                // Déclencher un événement pour synchroniser avec le dashboard
-                const event = new CustomEvent('notificationMarkedAsRead', {
-                    detail: { notificationId: notificationId }
-                });
-                document.dispatchEvent(event);
+                setTimeout(() => {
+                    this.chargerNotifications();
+                }, 500);
             }
         })
         .catch(error => {
-            console.error('Erreur lors du marquage comme lu:', error);
+            console.error('❌ Erreur lors du marquage comme lu:', error);
         });
     },
     
     marquerToutesCommeLues: function() {
-        fetch('/notifications/marquer-toutes-lues', {
+        const token = this.getCsrfToken();
+        if (!token) {
+            console.error('❌ Token CSRF non disponible pour marquer toutes comme lues');
+            return;
+        }
+        
+        fetch('/notifications/toutes-lues', {
             method: 'PATCH',
             headers: {
-                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
+                'X-CSRF-TOKEN': token,
                 'Content-Type': 'application/json',
             }
         })
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                // Recharger les notifications
-                this.chargerNotifications();
-                
-                // Déclencher un événement pour synchroniser avec le dashboard
-                const event = new CustomEvent('allNotificationsMarkedAsRead');
-                document.dispatchEvent(event);
-                
-                // Afficher un message de succès
-                this.afficherMessageSucces('Toutes les notifications ont été marquées comme lues');
+                setTimeout(() => {
+                    this.chargerNotifications();
+                }, 500);
             }
         })
         .catch(error => {
-            console.error('Erreur lors du marquage de toutes les notifications:', error);
+            console.error('❌ Erreur lors du marquage de toutes les notifications:', error);
         });
-    },
-    
-    afficherMessageSucces: function(message) {
-        const toast = document.createElement('div');
-        toast.className = 'toast position-fixed';
-        toast.style.cssText = `
-            top: 20px;
-            right: 20px;
-            z-index: 9999;
-            background-color: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
-            border-radius: 0.375rem;
-            padding: 0.75rem 1rem;
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-        `;
-        toast.innerHTML = `
-            <div class="d-flex align-items-center">
-                <i class="fas fa-check-circle me-2"></i>
-                <span>${message}</span>
-            </div>
-        `;
-        
-        document.body.appendChild(toast);
-        
-        // Supprimer automatiquement après 3 secondes
-        setTimeout(() => {
-            if (toast.parentElement) {
-                toast.remove();
-            }
-        }, 3000);
     },
     
     getNotificationIcon: function(type) {
@@ -345,38 +415,99 @@ let notificationDropdownManager = {
     }
 };
 
-// Initialiser le dropdown manager quand le DOM est chargé
-document.addEventListener('DOMContentLoaded', function() {
-    notificationDropdownManager.init();
-});
-
 // Fonctions globales pour la compatibilité
 function chargerNotifications() {
-    notificationDropdownManager.chargerNotifications();
+    if (window.NotificationManager) {
+        window.NotificationManager.chargerNotifications();
+    }
 }
 
 function marquerCommeLue(notificationId) {
-    notificationDropdownManager.marquerCommeLue(notificationId);
+    if (window.NotificationManager) {
+        window.NotificationManager.marquerCommeLue(notificationId);
+    }
 }
 
 function marquerToutesCommeLues() {
-    notificationDropdownManager.marquerToutesCommeLues();
+    if (window.NotificationManager) {
+        window.NotificationManager.marquerToutesCommeLues();
+    }
 }
+
+// Initialisation automatique
+document.addEventListener('DOMContentLoaded', function() {
+    console.log('🚀 DOM chargé, initialisation du gestionnaire unifié...');
+    
+    // Petit délai pour s'assurer que tout est bien chargé
+    setTimeout(() => {
+        if (window.NotificationManager) {
+            window.NotificationManager.init();
+        }
+    }, 100);
+});
+
+// Compatibilité avec l'ancien système
+window.notificationManager = window.NotificationManager;
 </script>
 
 <style>
-.notification-pulse {
-    animation: pulse 1s ease-in-out;
+/* Styles pour les badges de notification */
+#notificationCount, #notificationsBadge {
+    font-size: 0.7rem !important;
+    min-width: 18px !important;
+    height: 18px !important;
+    line-height: 18px !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    font-weight: 700 !important;
+    color: white !important;
+    background-color: #dc3545 !important;
+    border: 2px solid white !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.2) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    z-index: 10 !important;
 }
 
-@keyframes pulse {
-    0% { transform: scale(1); }
-    50% { transform: scale(1.2); }
-    100% { transform: scale(1); }
+/* Animations */
+@keyframes badgePulse {
+    0% { 
+        transform: scale(1); 
+        box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7);
+    }
+    50% { 
+        transform: scale(1.2); 
+        box-shadow: 0 0 0 5px rgba(220, 53, 69, 0.3);
+    }
+    100% { 
+        transform: scale(1); 
+        box-shadow: 0 0 0 0 rgba(220, 53, 69, 0);
+    }
 }
 
+@keyframes bellShake {
+    0%, 100% { transform: rotate(0deg); }
+    25% { transform: rotate(-15deg); }
+    75% { transform: rotate(15deg); }
+}
+
+/* Style pour le bouton notification */
+#notificationDropdown {
+    position: relative;
+    padding: 0.5rem 0.75rem;
+}
+
+#notificationDropdown:hover .fa-bell {
+    color: #0d6efd;
+    transform: scale(1.1);
+    transition: all 0.2s ease;
+}
+
+/* Style pour les items du dropdown */
 .notification-item:hover {
     background-color: #f8f9fa !important;
+    cursor: pointer;
 }
 
 .notification-item .btn {
@@ -390,7 +521,7 @@ function marquerToutesCommeLues() {
 
 .bg-light {
     background-color: #f8f9fa !important;
-    border-left: 3px solid #007bff;
+    border-left: 3px solid #007bff !important;
 }
 
 .dropdown-menu {
@@ -417,16 +548,14 @@ function marquerToutesCommeLues() {
 /* Responsive */
 @media (max-width: 768px) {
     .dropdown-menu {
-        width: 300px !important;
+        width: 280px !important;
     }
     
-    .notification-item {
-        padding: 0.5rem !important;
-    }
-    
-    .notification-item .btn {
-        padding: 0.25rem 0.5rem;
-        font-size: 0.8rem;
+    #notificationCount, #notificationsBadge {
+        font-size: 0.6rem !important;
+        min-width: 16px !important;
+        height: 16px !important;
+        line-height: 16px !important;
     }
 }
 </style>

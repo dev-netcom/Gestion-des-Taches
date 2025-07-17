@@ -253,205 +253,42 @@
 </div>
 
 <script>
-// Variable globale pour gérer les notifications
-let notificationManager = {
-    init: function() {
-        this.chargerNotificationsRecentes();
-        this.synchroniserCompteurs();
-        this.demarrerVerificationPeriodique();
-        this.configurerSelectsStatut();
-    },
-    
-    chargerNotificationsRecentes: function() {
-        fetch('/api/notifications/non-lues', {
-            method: 'GET',
-            headers: {
-                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
-                'Accept': 'application/json',
-            }
-        })
-        .then(response => response.json())
-        .then(data => {
-            this.mettreAJourNotificationsRecentes(data);
-            this.synchroniserCompteurs();
-        })
-        .catch(error => {
-            console.error('Erreur lors du chargement des notifications récentes:', error);
-        });
-    },
-    
-    mettreAJourNotificationsRecentes: function(data) {
-        const notifications = data.notifications;
-        const count = data.count;
-        const container = document.getElementById('notificationsRecentes');
-        const badge = document.getElementById('notificationsBadge');
-        
-        // Mettre à jour le badge dans la section notifications récentes
-        if (count > 0) {
-            badge.textContent = count > 99 ? '99+' : count;
-            badge.style.display = 'inline-block';
-        } else {
-            badge.style.display = 'none';
-        }
-        
-        if (notifications.length > 0) {
-            container.innerHTML = notifications.slice(0, 3).map(notification => `
-                <div class="alert alert-info alert-dismissible fade show" role="alert">
-                    <i class="${this.getNotificationIcon(notification.type)} me-2"></i>
-                    ${notification.message}
-                    <small class="text-muted ms-2">${this.timeAgo(notification.created_at)}</small>
-                    ${notification.url ? `<a href="${notification.url}" class="btn btn-sm btn-outline-primary ms-2" onclick="notificationManager.marquerCommeLue(${notification.id})">Voir</a>` : ''}
-                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                </div>
-            `).join('');
-        } else {
-            container.innerHTML = '<p class="text-muted mb-0">Aucune nouvelle notification</p>';
-        }
-    },
-    
-    synchroniserCompteurs: function() {
-        // Synchroniser le compteur entre le dropdown et la section
-        const dropdownCount = document.getElementById('notificationCount');
-        const sectionBadge = document.getElementById('notificationsBadge');
-        
-        if (dropdownCount && sectionBadge) {
-            // Observer les changements sur le dropdown
-            const observer = new MutationObserver(() => {
-                if (dropdownCount.style.display === 'none' || dropdownCount.textContent === '0') {
-                    sectionBadge.style.display = 'none';
-                } else {
-                    sectionBadge.textContent = dropdownCount.textContent;
-                    sectionBadge.style.display = 'inline-block';
-                }
-            });
-            
-            observer.observe(dropdownCount, { 
-                attributes: true, 
-                childList: true, 
-                characterData: true 
-            });
-            
-            // Synchronisation initiale
-            if (dropdownCount.style.display === 'none' || dropdownCount.textContent === '0') {
-                sectionBadge.style.display = 'none';
-            } else {
-                sectionBadge.textContent = dropdownCount.textContent;
-                sectionBadge.style.display = 'inline-block';
-            }
-        }
-    },
-    
-    demarrerVerificationPeriodique: function() {
-        // Vérifier les nouvelles notifications toutes les 30 secondes
-        setInterval(() => {
-            this.chargerNotificationsRecentes();
-        }, 30000);
-    },
-    
-    configurerSelectsStatut: function() {
-        // Appliquer les couleurs aux selects de statut
-        document.querySelectorAll('.status-select').forEach(select => {
-            this.updateSelectColor(select);
-            
-            select.addEventListener('change', () => {
-                this.updateSelectColor(select);
-            });
-        });
-    },
-    
-    updateSelectColor: function(select) {
-        const selectedOption = select.options[select.selectedIndex];
-        const color = selectedOption.getAttribute('data-color');
-        select.className = `form-select form-select-sm status-select bg-${color} text-white`;
-    },
-    
-    marquerCommeLue: function(notificationId) {
-        fetch(`/notifications/${notificationId}/lue`, {
-            method: 'PATCH',
-            headers: {
-                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
-                'Content-Type': 'application/json',
-            }
-        })
-        .then(response => response.json())
-        .then(data => {
-            if (data.success) {
-                // Recharger les notifications avec un délai pour montrer l'action
-                setTimeout(() => {
-                    this.chargerNotificationsRecentes();
-                    // Recharger aussi le dropdown si la fonction existe
-                    if (typeof chargerNotifications === 'function') {
-                        chargerNotifications();
-                    }
-                }, 500);
-            }
-        })
-        .catch(error => {
-            console.error('Erreur lors du marquage comme lu:', error);
-        });
-    },
-    
-    getNotificationIcon: function(type) {
-        const icons = {
-            'tache_assignee': 'fas fa-user-check text-success',
-            'tache_en_revision': 'fas fa-eye text-warning',
-            'tache_validee': 'fas fa-check-circle text-success',
-            'tache_refusee': 'fas fa-times-circle text-danger',
-            'document_ajoute': 'fas fa-file text-info',
-            'equipe_ajoutee': 'fas fa-users text-primary',
-            'equipe_retiree': 'fas fa-user-minus text-secondary',
-            'ressource_demandee': 'fas fa-box text-warning',
-            'ressource_reponse': 'fas fa-reply text-info',
-            'commentaire_ajoute': 'fas fa-comment text-primary',
-        };
-        return icons[type] || 'fas fa-bell text-secondary';
-    },
-    
-    timeAgo: function(dateString) {
-        const date = new Date(dateString);
-        const now = new Date();
-        const diffInSeconds = Math.floor((now - date) / 1000);
-        
-        if (diffInSeconds < 60) {
-            return 'À l\'instant';
-        } else if (diffInSeconds < 3600) {
-            const minutes = Math.floor(diffInSeconds / 60);
-            return `Il y a ${minutes} min`;
-        } else if (diffInSeconds < 86400) {
-            const hours = Math.floor(diffInSeconds / 3600);
-            return `Il y a ${hours}h`;
-        } else {
-            const days = Math.floor(diffInSeconds / 86400);
-            return `Il y a ${days}j`;
-        }
-    }
-};
-
-// Initialiser au chargement de la page
+// Simplification du dashboard - utilise le gestionnaire unifié
 document.addEventListener('DOMContentLoaded', function() {
-    notificationManager.init();
+    console.log('🚀 Dashboard chargé');
+    
+    // Attendre que le gestionnaire unifié soit initialisé
+    setTimeout(() => {
+        if (window.NotificationManager && window.NotificationManager.initialized) {
+            console.log('✅ Gestionnaire unifié disponible');
+            
+            // Configuration spécifique au dashboard
+            const dashboardConfig = {
+                configurerSelectsStatut: function() {
+                    document.querySelectorAll('.status-select').forEach(select => {
+                        this.updateSelectColor(select);
+                        
+                        select.addEventListener('change', () => {
+                            this.updateSelectColor(select);
+                        });
+                    });
+                },
+                
+                updateSelectColor: function(select) {
+                    const selectedOption = select.options[select.selectedIndex];
+                    const color = selectedOption.getAttribute('data-color');
+                    select.className = `form-select form-select-sm status-select bg-${color} text-white`;
+                }
+            };
+            
+            // Initialiser les configurations du dashboard
+            dashboardConfig.configurerSelectsStatut();
+            
+        } else {
+            console.warn('⚠️ Gestionnaire unifié non disponible');
+        }
+    }, 200);
 });
-
-// Fonctions pour la compatibilité avec l'ancien code
-function chargerNotificationsRecentes() {
-    notificationManager.chargerNotificationsRecentes();
-}
-
-function marquerCommeLue(notificationId) {
-    notificationManager.marquerCommeLue(notificationId);
-}
-
-function updateSelectColor(select) {
-    notificationManager.updateSelectColor(select);
-}
-
-function getNotificationIcon(type) {
-    return notificationManager.getNotificationIcon(type);
-}
-
-function timeAgo(dateString) {
-    return notificationManager.timeAgo(dateString);
-}
 </script>
 
 <style>
