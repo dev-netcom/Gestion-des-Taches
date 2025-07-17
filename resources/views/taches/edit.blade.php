@@ -10,10 +10,6 @@
                 <h4><i class="fas fa-edit"></i> Modifier la tâche : {{ $tache->nom }}</h4>
             </div>
             <div class="card-body">
-                <!-- Vérification du token CSRF -->
-                <div class="mb-3">
-                    <small class="text-muted">Token CSRF: {{ csrf_token() }}</small>
-                </div>
                 
                 <form method="POST" action="{{ route('taches.update', $tache->id) }}" enctype="multipart/form-data" id="formModifier">
                     @csrf
@@ -151,22 +147,6 @@
                     </div>
                 </form>
             </div>
-        </div>
-    </div>
-</div>
-
-<!-- Debug des informations -->
-<div class="row justify-content-center mt-2">
-    <div class="col-md-8">
-        <div class="alert alert-info">
-            <small>
-                <strong>Debug Info:</strong><br>
-                Route: {{ route('taches.update', $tache->id) }}<br>
-                Tâche ID: {{ $tache->id }}<br>
-                User ID: {{ Auth::id() }}<br>
-                Créateur ID: {{ $tache->id_user }}<br>
-                Peut modifier: {{ $tache->id_user == Auth::id() ? 'Oui' : 'Non' }}
-            </small>
         </div>
     </div>
 </div>
