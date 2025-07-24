@@ -18,12 +18,15 @@ class LoginController extends Controller
     }
 
     /**
-     * Afficher la liste des utilisateurs (page d'accueil après connexion)
+     * Afficher le profil de l'utilisateur connecté
      */
     public function index()
     {
-        $Users = User::paginate(10);
-        return view('index', compact('Users'));
+        // Récupérer l'utilisateur connecté avec ses tâches
+        $user = Auth::user();
+        $user->load(['tachesCreees', 'tachesAssignees', 'tachesEnEquipe']); // Charger les différentes relations de tâches
+        
+        return view('index', compact('user'));
     }
 
     /**
@@ -52,6 +55,12 @@ class LoginController extends Controller
     public function modifier($id)
     {
         $login = User::findOrFail($id);
+        
+        // Vérifier que l'utilisateur peut modifier ce profil
+        if (Auth::id() !== (int)$id) {
+            return redirect()->route('index')->with('error', 'Vous ne pouvez modifier que votre propre profil');
+        }
+        
         return view('modifierC', compact('login'));
     }
 
@@ -61,6 +70,12 @@ class LoginController extends Controller
     public function edit(Request $request, $id)
     {
         $login = User::findOrFail($id);
+        
+        // Vérifier que l'utilisateur peut modifier ce profil
+        if (Auth::id() !== (int)$id) {
+            return redirect()->route('index')->with('error', 'Vous ne pouvez modifier que votre propre profil');
+        }
+        
         $validatedData = $request->validate([
             'nom' => 'required',
             'email' => 'required|email|unique:users,email,' . $id,
@@ -79,22 +94,15 @@ class LoginController extends Controller
 
         $login->update($updateData);
 
-        return redirect()->route('index')->with('successModif', 'Compte modifié avec succès');
+        return redirect()->route('index')->with('successModif', 'Profil modifié avec succès');
     }
 
     /**
-     * Supprimer un utilisateur
+     * Supprimer un utilisateur (désactivé pour le profil personnel)
      */
     public function delete($id)
     {
-        $login = User::findOrFail($id);
-        
-        // Empêcher la suppression de son propre compte
-        if (Auth::id() == $id) {
-            return redirect()->route('index')->with('error', 'Vous ne pouvez pas supprimer votre propre compte');
-        }
-
-        $login->delete();
-        return redirect()->route('index')->with('successSupp', 'Compte supprimé avec succès');
+        // Désactiver la suppression du profil personnel
+        return redirect()->route('index')->with('error', 'Vous ne pouvez pas supprimer votre propre compte depuis cette page');
     }
 }

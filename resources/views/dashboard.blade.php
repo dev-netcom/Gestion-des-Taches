@@ -17,6 +17,15 @@
                 </a>
             </div>
         </div>
+
+        <!-- Barre de recherche -->
+        <div class="row mb-4">
+            <div class="col-12">
+                <div class="d-flex justify-content-center">
+                    @include('components.search-bar')
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 

@@ -52,7 +52,9 @@
                         </a>
                         <ul class="dropdown-menu">
                             <li><a class="dropdown-item" href="{{ route('dashboard') }}"><i class="fas fa-tachometer-alt"></i> Dashboard</a></li>
+                            <li><a class="dropdown-item" href="{{ route('index') }}"><i class="fas fa-user-circle"></i> Mon Profil</a></li>
                             <li><a class="dropdown-item" href="{{ route('taches.create') }}"><i class="fas fa-plus"></i> Nouvelle Tâche</a></li>
+                            <li><a class="dropdown-item" href="{{ route('notifications.index') }}"><i class="fas fa-bell"></i> Notifications</a></li>
                             <li><hr class="dropdown-divider"></li>
                             <li>
                                 <form method="POST" action="{{ route('logout') }}">

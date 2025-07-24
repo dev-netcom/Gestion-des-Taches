@@ -33,6 +33,48 @@
                                         <li><strong>Modifié le:</strong> {{ $tache->updated_at->format('d/m/Y à H:i') }}</li>
                                     </ul>
                                 </div>
+
+                                <div class="col-md-4">
+                                    <h6>Planification</h6>
+                                    <ul class="list-unstyled">
+                                        @if($tache->date_debut)
+                                        <li><strong>Date de début:</strong> {{ \Carbon\Carbon::parse($tache->date_debut)->format('d/m/Y') }}</li>
+                                        @else
+                                        <li><strong>Date de début:</strong> <span class="text-muted">Non définie</span></li>
+                                        @endif
+                                        
+                                        @if($tache->date_fin)
+                                        <li><strong>Date de fin prévue:</strong> {{ \Carbon\Carbon::parse($tache->date_fin)->format('d/m/Y') }}</li>
+                                        @else
+                                        <li><strong>Date de fin prévue:</strong> <span class="text-muted">Non définie</span></li>
+                                        @endif
+                                        
+                                        @if($tache->duree_prevue_jours)
+                                        <li><strong>Durée prévue:</strong> {{ $tache->duree_prevue_jours }} jour{{ $tache->duree_prevue_jours > 1 ? 's' : '' }}</li>
+                                        @else
+                                        <li><strong>Durée prévue:</strong> <span class="text-muted">Non définie</span></li>
+                                        @endif
+
+                                        @if($tache->date_debut && $tache->date_fin)
+                                        @php
+                                            $dateDebut = \Carbon\Carbon::parse($tache->date_debut);
+                                            $dateFin = \Carbon\Carbon::parse($tache->date_fin);
+                                            $aujourdhui = \Carbon\Carbon::now();
+                                            $joursRestants = $aujourdhui->diffInDays($dateFin, false);
+                                        @endphp
+                                        <li>
+                                            <strong>Temps restant:</strong> 
+                                            @if($joursRestants > 0)
+                                                <span class="text-success">{{ $joursRestants }} jour{{ $joursRestants > 1 ? 's' : '' }}</span>
+                                            @elseif($joursRestants == 0)
+                                                <span class="text-warning">Aujourd'hui</span>
+                                            @else
+                                                <span class="text-danger">Retard de {{ abs($joursRestants) }} jour{{ abs($joursRestants) > 1 ? 's' : '' }}</span>
+                                            @endif
+                                        </li>
+                                        @endif
+                                    </ul>
+                                </div>
                                 
                                 <div class="col-md-4">
                                     <h6>Actions</h6>
@@ -116,55 +158,63 @@
                                         @endif
                                     </div>
                                 </div>
+                            </div>
 
-                                <div class="col-md-4">
+                            <!-- Équipe Section -->
+                            <div class="row mt-4">
+                                <div class="col-md-12">
                                     <h6>Équipe</h6>
-                                    <div class="mb-2">
-                                        <small class="text-muted">Assigné principal:</small><br>
-                                        <span class="badge bg-primary">{{ $tache->assignee ? $tache->assignee->nom : 'Utilisateur supprimé' }}</span>
-                                    </div>
-                                    
-                                    @if($tache->equipe->count() > 0)
-                                    <div class="mb-2">
-                                        <small class="text-muted">Membres de l'équipe:</small><br>
-                                        @foreach($tache->equipe as $membre)
-                                        <div class="d-flex justify-content-between align-items-center mb-1">
-                                            <span class="badge bg-secondary">{{ $membre->user ? $membre->user->nom : 'Utilisateur supprimé' }}</span>
-                                            {{-- Seul l'assigné peut retirer des membres --}}
-                                            @if($tache->assigned_to == Auth::id())
-                                            <form action="{{ route('taches.equipe.retirer', $tache) }}" method="POST" class="d-inline">
+                                    <div class="row">
+                                        <div class="col-md-6">
+                                            <div class="mb-2">
+                                                <small class="text-muted">Assigné principal:</small><br>
+                                                <span class="badge bg-primary">{{ $tache->assignee ? $tache->assignee->nom : 'Utilisateur supprimé' }}</span>
+                                            </div>
+                                            
+                                            @if($tache->equipe->count() > 0)
+                                            <div class="mb-2">
+                                                <small class="text-muted">Membres de l'équipe:</small><br>
+                                                @foreach($tache->equipe as $membre)
+                                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                                    <span class="badge bg-secondary">{{ $membre->user ? $membre->user->nom : 'Utilisateur supprimé' }}</span>
+                                                    {{-- Seul l'assigné peut retirer des membres --}}
+                                                    @if($tache->assigned_to == Auth::id())
+                                                    <form action="{{ route('taches.equipe.retirer', $tache) }}" method="POST" class="d-inline">
+                                                        @csrf
+                                                        @method('DELETE')
+                                                        <input type="hidden" name="user_id" value="{{ $membre->user_id }}">
+                                                        <button type="submit" class="btn btn-sm btn-outline-danger" onclick="return confirm('Retirer ce membre?')">
+                                                            <i class="fas fa-times"></i>
+                                                        </button>
+                                                    </form>
+                                                    @endif
+                                                </div>
+                                                @endforeach
+                                            </div>
+                                            @endif
+                                        </div>
+                                        <div class="col-md-6">
+                                            {{-- Seul l'assigné peut ajouter des membres --}}
+                                            @if($tache->assigned_to == Auth::id() && isset($users))
+                                            <form action="{{ route('taches.equipe.ajouter', $tache) }}" method="POST" class="mt-2">
                                                 @csrf
-                                                @method('DELETE')
-                                                <input type="hidden" name="user_id" value="{{ $membre->user_id }}">
-                                                <button type="submit" class="btn btn-sm btn-outline-danger" onclick="return confirm('Retirer ce membre?')">
-                                                    <i class="fas fa-times"></i>
-                                                </button>
+                                                <div class="input-group input-group-sm">
+                                                    <select name="user_id" class="form-select" required>
+                                                        <option value="">Ajouter membre</option>
+                                                        @foreach($users as $user)
+                                                            @if(!$tache->equipe->contains('user_id', $user->id) && $user->id != $tache->assigned_to)
+                                                            <option value="{{ $user->id }}">{{ $user->nom }}</option>
+                                                            @endif
+                                                        @endforeach
+                                                    </select>
+                                                    <button type="submit" class="btn btn-outline-primary">
+                                                        <i class="fas fa-plus"></i>
+                                                    </button>
+                                                </div>
                                             </form>
                                             @endif
                                         </div>
-                                        @endforeach
                                     </div>
-                                    @endif
-
-                                    {{-- Seul l'assigné peut ajouter des membres --}}
-                                    @if($tache->assigned_to == Auth::id() && isset($users))
-                                    <form action="{{ route('taches.equipe.ajouter', $tache) }}" method="POST" class="mt-2">
-                                        @csrf
-                                        <div class="input-group input-group-sm">
-                                            <select name="user_id" class="form-select" required>
-                                                <option value="">Ajouter membre</option>
-                                                @foreach($users as $user)
-                                                    @if(!$tache->equipe->contains('user_id', $user->id) && $user->id != $tache->assigned_to)
-                                                    <option value="{{ $user->id }}">{{ $user->nom }}</option>
-                                                    @endif
-                                                @endforeach
-                                            </select>
-                                            <button type="submit" class="btn btn-outline-primary">
-                                                <i class="fas fa-plus"></i>
-                                            </button>
-                                        </div>
-                                    </form>
-                                    @endif
                                 </div>
                             </div>
 
@@ -180,12 +230,12 @@
                                                 <div class="d-flex justify-content-between align-items-start">
                                                     <div>
                                                         <i class="{{ $document->icone ?? 'fas fa-file' }}"></i>
-                                                        <a href="{{ asset('storage/' . $document->chemin_fichier) }}" target="_blank" class="text-decoration-none">
+                                                        <a href="{{ route('taches.documents.view', [$tache, $document]) }}" class="text-decoration-none">
                                                             {{ Str::limit($document->nom_fichier, 20) }}
                                                         </a>
                                                         <br>
                                                         <small class="text-muted">
-                                                            {{ $document->taille_fichier_humain ?? 'Taille inconnue' }} - 
+                                                            {{ $document->taille_fichier_humain ?? number_format($document->taille_fichier / 1024, 0) . ' KB' }} - 
                                                             par {{ $document->uploadedBy ? $document->uploadedBy->nom : 'Utilisateur supprimé' }}
                                                         </small>
                                                     </div>
@@ -219,6 +269,7 @@
                                         <div class="col-md-8">
                                             <input type="file" class="form-control" name="documents[]" multiple 
                                                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.gif" required>
+                                            <small class="form-text text-muted">Formats acceptés: PDF, DOC, DOCX, JPG, JPEG, PNG, GIF (max 10 MB par fichier)</small>
                                         </div>
                                         <div class="col-md-4">
                                             <button type="submit" class="btn btn-primary">
@@ -245,7 +296,6 @@
                                                 <th>Statut</th>
                                                 <th>Quantité fournie</th>
                                                 <th>Dates</th>
-                                                
                                                 <th>Actions</th>
                                             </tr>
                                         </thead>
@@ -275,9 +325,9 @@
                                                 </td>
                                                 <td>
                                                     <small>
-                                                        <strong>Souhaitée:</strong> {{ $ressource->date_debut_souhaitee }}<br>
+                                                        <strong>Souhaitée:</strong> {{ \Carbon\Carbon::parse($ressource->date_debut_souhaitee)->format('d/m/Y') }}<br>
                                                         @if($ressource->date_fin_souhaitee)
-                                                            <strong>Fin:</strong> {{ $ressource->date_fin_souhaitee }}<br>
+                                                            <strong>Fin:</strong> {{ \Carbon\Carbon::parse($ressource->date_fin_souhaitee)->format('d/m/Y') }}<br>
                                                         @endif
                                                         <strong>Demandée:</strong> {{ $ressource->date_demande ? $ressource->date_demande->format('d/m/Y') : '-' }}<br>
                                                         @if($ressource->date_reponse)
@@ -287,7 +337,6 @@
                                                 </td>
                                                 <td>
                                                     {{-- Seul le créateur peut gérer les ressources --}}
-                                                    
                                                     @if($tache->id_user == Auth::id() && $ressource->statut == 'demandé')
                                                     <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#ressourceModal{{ $ressource->id }}">
                                                         <i class="fas fa-cog"></i> Gérer
@@ -345,7 +394,9 @@
                                         </div>
                                         <p class="mb-0">{{ $commentaire->commentaire }}</p>
                                     </div>
+                                    @if(!$loop->last)
                                     <hr>
+                                    @endif
                                     @endforeach
                                 </div>
                             </div>
@@ -358,7 +409,8 @@
                                 <form action="{{ route('taches.commentaires.store', $tache) }}" method="POST">
                                     @csrf
                                     <div class="mb-3">
-                                        <textarea name="commentaire" class="form-control" rows="3" placeholder="Votre commentaire..." required></textarea>
+                                        <textarea name="commentaire" class="form-control" rows="3" placeholder="Votre commentaire..." required maxlength="1000"></textarea>
+                                        <div class="form-text">Maximum 1000 caractères</div>
                                     </div>
                                     <button type="submit" class="btn btn-primary">
                                         <i class="fas fa-comment"></i> Ajouter le commentaire
@@ -395,7 +447,7 @@
                 <div class="modal-body">
                     <div class="mb-3">
                         <label for="nom_ressource" class="form-label">Nom de la ressource *</label>
-                        <input type="text" class="form-control" id="nom_ressource" name="nom_ressource" required>
+                        <input type="text" class="form-control" id="nom_ressource" name="nom_ressource" required maxlength="255">
                     </div>
                     <div class="mb-3">
                         <label for="type_ressource" class="form-label">Type de ressource *</label>
@@ -411,24 +463,26 @@
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label for="description" class="form-label">Description *</label>
+                        <label for="description" class="form-label">La raison *</label>
                         <textarea class="form-control" id="description" name="description" rows="3" required></textarea>
                     </div>
                     <div class="mb-3">
                         <label for="quantite" class="form-label">Quantité *</label>
-                        <input type="text" class="form-control" id="quantite" name="quantite" required>
+                        <input type="text" class="form-control" id="quantite" name="quantite" required maxlength="255">
                     </div>
                     <div class="row">
                         <div class="col-md-6">
                             <div class="mb-3">
                                 <label for="date_debut_souhaitee" class="form-label">Date début souhaitée *</label>
-                                <input type="date" class="form-control" id="date_debut_souhaitee" name="date_debut_souhaitee" required>
+                                <input type="date" class="form-control" id="date_debut_souhaitee" name="date_debut_souhaitee" 
+                                       min="{{ date('Y-m-d') }}" required>
                             </div>
                         </div>
                         <div class="col-md-6">
                             <div class="mb-3">
                                 <label for="date_fin_souhaitee" class="form-label">Date fin souhaitée</label>
-                                <input type="date" class="form-control" id="date_fin_souhaitee" name="date_fin_souhaitee">
+                                <input type="date" class="form-control" id="date_fin_souhaitee" name="date_fin_souhaitee" 
+                                       min="{{ date('Y-m-d') }}">
                             </div>
                         </div>
                     </div>
@@ -437,7 +491,7 @@
                         <select class="form-select" id="priorite" name="priorite" required>
                             <option value="">Sélectionnez une priorité</option>
                             <option value="faible">Faible</option>
-                            <option value="normale">Normale</option>
+                            <option value="normale" selected>Normale</option>
                             <option value="élevée">Élevée</option>
                         </select>
                     </div>
@@ -470,7 +524,7 @@
                         <label class="form-label">Détails de la demande</label>
                         <div class="border rounded p-3 bg-light">
                             <p><strong>Type:</strong> {{ $ressource->type_ressource }}</p>
-                            <p><strong>Description:</strong> {{ $ressource->description }}</p>
+                            <p><strong>La raison:</strong> {{ $ressource->description }}</p>
                             <p><strong>Quantité demandée:</strong> {{ $ressource->quantite }}</p>
                             <p><strong>Priorité:</strong> {{ $ressource->priorite }}</p>
                             <p><strong>Dates souhaitées:</strong> 

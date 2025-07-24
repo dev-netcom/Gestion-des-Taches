@@ -12,6 +12,10 @@ use App\Models\Notification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use Carbon\Carbon;
+use App\Mail\NotificationMail;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Log;
 
 class TacheController extends Controller
 {
@@ -51,15 +55,26 @@ class TacheController extends Controller
             'desc' => 'required|string',
             'assigned_to' => 'required|exists:users,id',
             'statut' => 'required|in:A faire,En cours,En revision,Final',
+            'date_debut' => 'nullable|date|after_or_equal:today',
+            'duree_prevue_jours' => 'nullable|integer|min:1|max:365',
             'documents.*' => 'file|max:10240|mimes:pdf,doc,docx,jpg,jpeg,png,gif'
         ]);
+
+        // Calculer la date de fin basée sur la durée prévue et le statut
+        $dateFin = null;
+        if ($request->date_debut && $request->duree_prevue_jours) {
+            $dateFin = $this->calculerDateFin($request->date_debut, $request->duree_prevue_jours, $request->statut);
+        }
 
         $tache = Tache::create([
             'nom' => $request->nom,
             'desc' => $request->desc,
             'id_user' => Auth::id(),
             'assigned_to' => $request->assigned_to,
-            'statut' => $request->statut
+            'statut' => $request->statut,
+            'date_debut' => $request->date_debut,
+            'date_fin' => $dateFin,
+            'duree_prevue_jours' => $request->duree_prevue_jours
         ]);
 
         // Notification à l'assigné
@@ -99,19 +114,19 @@ class TacheController extends Controller
         // Charger toutes les relations nécessaires
         $tache->load([
             'createur',
-            'assignee', 
+            'assignee',
             'documents.uploadedBy',
             'ressources.demandePar',
             'ressources.fourniPar',
             'equipe.user',
             'commentaires.user'
         ]);
-        
+
         // Récupérer tous les utilisateurs pour le formulaire d'ajout à l'équipe
         $users = User::whereNotIn('id', [$tache->id_user, $tache->assigned_to])
-                     ->whereNotIn('id', $tache->equipe->pluck('user_id'))
-                     ->get();
-        
+            ->whereNotIn('id', $tache->equipe->pluck('user_id'))
+            ->get();
+
         return view('taches.show', compact('tache', 'users'));
     }
 
@@ -136,11 +151,28 @@ class TacheController extends Controller
             'desc' => 'required|string',
             'assigned_to' => 'required|exists:users,id',
             'statut' => 'required|in:A faire,En cours,En revision,Final',
+            'date_debut' => 'nullable|date',
+            'duree_prevue_jours' => 'nullable|integer|min:1|max:365',
             'documents.*' => 'file|max:10240|mimes:pdf,doc,docx,jpg,jpeg,png,gif'
         ]);
 
         $ancienAssigne = $tache->assigned_to;
-        $tache->update($request->all());
+
+        // Calculer la nouvelle date de fin si nécessaire
+        $dateFin = $tache->date_fin;
+        if ($request->date_debut && $request->duree_prevue_jours) {
+            $dateFin = $this->calculerDateFin($request->date_debut, $request->duree_prevue_jours, $request->statut);
+        }
+
+        $tache->update([
+            'nom' => $request->nom,
+            'desc' => $request->desc,
+            'assigned_to' => $request->assigned_to,
+            'statut' => $request->statut,
+            'date_debut' => $request->date_debut,
+            'date_fin' => $dateFin,
+            'duree_prevue_jours' => $request->duree_prevue_jours
+        ]);
 
         // Notification si changement d'assigné
         if ($ancienAssigne != $request->assigned_to) {
@@ -204,48 +236,24 @@ class TacheController extends Controller
             if ($statutActuel != 'En revision') {
                 return back()->with('error', 'Une tâche ne peut être mise en Final que depuis "En revision"');
             }
-            
-            // Notification à l'assigné
-            $this->creerNotification(
-                $tache->assigned_to,
-                'tache_validee',
-                "Tâche validée : " . $tache->nom,
-                route('taches.show', $tache)
-            );
-            
+
         } elseif ($nouveauStatut == 'En revision') {
             // Seul l'assigné peut mettre en revision
             if ($tache->assigned_to != Auth::id()) {
                 return back()->with('error', 'Seul l\'assigné peut mettre la tâche en revision');
             }
-            
-            // Notification au créateur
-            $this->creerNotification(
-                $tache->id_user,
-                'tache_en_revision',
-                "Tâche en revision : " . $tache->nom,
-                route('taches.show', $tache)
-            );
-            
+
         } elseif (in_array($nouveauStatut, ['A faire', 'En cours'])) {
             // Deux cas possibles :
             // 1. L'assigné peut changer entre A faire et En cours
             // 2. Le créateur peut remettre à faire depuis En revision (refus de validation)
-            
+
             if ($nouveauStatut == 'A faire' && $statutActuel == 'En revision') {
                 // Refus de validation par le créateur
                 if ($tache->id_user != Auth::id()) {
                     return back()->with('error', 'Seul le créateur peut refuser une validation');
                 }
-                
-                // Notification à l'assigné
-                $this->creerNotification(
-                    $tache->assigned_to,
-                    'tache_refusee',
-                    "Tâche refusée - À reprendre : " . $tache->nom,
-                    route('taches.show', $tache)
-                );
-                
+
             } else {
                 // Changement normal par l'assigné
                 if ($tache->assigned_to != Auth::id()) {
@@ -259,9 +267,98 @@ class TacheController extends Controller
             return back()->with('error', 'Une tâche terminée ne peut être modifiée que par son créateur');
         }
 
-        $tache->update(['statut' => $nouveauStatut]);
+        // Mettre à jour les dates en fonction du nouveau statut
+        $updateData = ['statut' => $nouveauStatut];
+        $this->mettreAJourDatesStatut($tache, $nouveauStatut, $updateData);
+
+        $tache->update($updateData);
+
+        // NOUVELLES NOTIFICATIONS POUR CHANGEMENT DE STATUT
+        $this->notifierChangementStatut($tache, $statutActuel, $nouveauStatut);
 
         return redirect()->route('dashboard')->with('success', 'Statut mis à jour avec succès!');
+    }
+
+    /**
+     * Notifier tous les participants d'un changement de statut (sauf celui qui l'a changé)
+     */
+    private function notifierChangementStatut(Tache $tache, $ancienStatut, $nouveauStatut)
+    {
+        try {
+            // Récupérer tous les participants à la tâche (créateur, assigné, équipe)
+            $participantsIds = collect([$tache->id_user, $tache->assigned_to])
+                ->merge($tache->equipe->pluck('user_id'))
+                ->unique()
+                ->filter(function ($id) {
+                    return $id != Auth::id(); // Exclure l'utilisateur qui a fait le changement
+                });
+
+            // Préparer le message selon le changement de statut
+            $messages = $this->genererMessagesStatut($tache, $ancienStatut, $nouveauStatut);
+
+            // Créer les notifications pour chaque participant
+            foreach ($participantsIds as $userId) {
+                $this->creerNotification(
+                    $userId,
+                    'statut_change',
+                    $messages['message'],
+                    route('taches.show', $tache)
+                );
+            }
+
+            Log::info('Notifications de changement de statut envoyées', [
+                'tache_id' => $tache->id,
+                'tache_nom' => $tache->nom,
+                'ancien_statut' => $ancienStatut,
+                'nouveau_statut' => $nouveauStatut,
+                'participants_notifies' => $participantsIds->toArray(),
+                'change_par' => Auth::id()
+            ]);
+
+        } catch (\Exception $e) {
+            Log::error('Erreur lors de l\'envoi des notifications de changement de statut: ' . $e->getMessage(), [
+                'tache_id' => $tache->id,
+                'ancien_statut' => $ancienStatut,
+                'nouveau_statut' => $nouveauStatut,
+                'error' => $e->getMessage()
+            ]);
+        }
+    }
+    public function viewDocument(Tache $tache, TacheDocument $document)
+    {
+        // Vérifier les permissions
+        if (!$this->peutVoirTache($tache)) {
+            return redirect()->route('dashboard')->with('error', 'Accès non autorisé');
+        }
+
+        return view('taches.document-viewer', compact('tache', 'document'));
+    }
+    private function genererMessagesStatut(Tache $tache, $ancienStatut, $nouveauStatut)
+    {
+        $userWhoChanged = Auth::user()->nom;
+        $tacheNom = $tache->nom;
+
+        // Messages personnalisés selon les transitions de statut
+        $transitions = [
+            'A faire_En cours' => "📋 {$userWhoChanged} a commencé à travailler sur la tâche \"{$tacheNom}\"",
+            'En cours_En revision' => "👀 {$userWhoChanged} a soumis la tâche \"{$tacheNom}\" pour révision",
+            'En revision_Final' => "✅ {$userWhoChanged} a validé et finalisé la tâche \"{$tacheNom}\"",
+            'En revision_A faire' => "🔄 {$userWhoChanged} a refusé la validation et remis à faire la tâche \"{$tacheNom}\"",
+            'En cours_A faire' => "⏸️ {$userWhoChanged} a remis en attente la tâche \"{$tacheNom}\"",
+            'Final_En revision' => "🔄 {$userWhoChanged} a rouvert la tâche \"{$tacheNom}\" pour révision",
+            'Final_En cours' => "🔄 {$userWhoChanged} a rouvert la tâche \"{$tacheNom}\" en cours",
+            'Final_A faire' => "🔄 {$userWhoChanged} a rouvert la tâche \"{$tacheNom}\" à faire"
+        ];
+
+        $transitionKey = $ancienStatut . '_' . $nouveauStatut;
+
+        $message = $transitions[$transitionKey] ??
+            "🔄 {$userWhoChanged} a changé le statut de la tâche \"{$tacheNom}\" de \"{$ancienStatut}\" vers \"{$nouveauStatut}\"";
+
+        return [
+            'message' => $message,
+            'type' => 'statut_change'
+        ];
     }
 
     public function ajouterDocuments(Request $request, Tache $tache)
@@ -289,15 +386,15 @@ class TacheController extends Controller
                     'uploaded_by' => Auth::id()
                 ]);
             }
-            
+
             // Notification aux autres participants (sauf l'uploader)
             $participantsIds = collect([$tache->id_user, $tache->assigned_to])
                 ->merge($tache->equipe->pluck('user_id'))
                 ->unique()
-                ->filter(function($id) {
+                ->filter(function ($id) {
                     return $id != Auth::id();
                 });
-                
+
             foreach ($participantsIds as $userId) {
                 $this->creerNotification(
                     $userId,
@@ -369,7 +466,7 @@ class TacheController extends Controller
         return back()->with('success', 'Membre retiré de l\'équipe avec succès!');
     }
 
-   public function ajouterRessource(Request $request, Tache $tache)
+    public function ajouterRessource(Request $request, Tache $tache)
     {
         // Seul l'assigné peut demander des ressources
         if ($tache->assigned_to != Auth::id()) {
@@ -407,7 +504,7 @@ class TacheController extends Controller
             "Demande de ressource pour la tâche \"{$tache->nom}\" : {$request->nom_ressource} ({$request->type_ressource}) - Priorité: {$request->priorite}",
             route('taches.show', $tache)
         );
-        
+
         return back()->with('success', 'Ressource demandée avec succès! Le créateur de la tâche a été notifié.');
     }
 
@@ -425,7 +522,7 @@ class TacheController extends Controller
         ]);
 
         $ancienStatut = $ressource->statut;
-        
+
         $ressource->update([
             'statut' => $request->statut,
             'commentaires' => $request->commentaires,
@@ -442,7 +539,7 @@ class TacheController extends Controller
         ];
 
         $message = $messages[$request->statut];
-        
+
         // Ajouter les commentaires s'ils existent
         if ($request->commentaires) {
             $message .= " - Commentaire: " . $request->commentaires;
@@ -470,7 +567,6 @@ class TacheController extends Controller
 
         if ($tache->id_user != Auth::id() && $document->uploaded_by != Auth::id()) {
             return redirect()->route('dashboard')->with('error', 'Accès non autorisé');
-            
         }
 
         Storage::disk('public')->delete($document->chemin_fichier);
@@ -499,10 +595,10 @@ class TacheController extends Controller
         $participantsIds = collect([$tache->id_user, $tache->assigned_to])
             ->merge($tache->equipe->pluck('user_id'))
             ->unique()
-            ->filter(function($id) {
+            ->filter(function ($id) {
                 return $id != Auth::id();
             });
-            
+
         foreach ($participantsIds as $userId) {
             $this->creerNotification(
                 $userId,
@@ -529,32 +625,35 @@ class TacheController extends Controller
     // Méthodes privées pour vérifier les permissions
     private function peutVoirTache(Tache $tache)
     {
-        return $tache->id_user == Auth::id() || 
-               $tache->assigned_to == Auth::id() || 
-               $tache->estMembreEquipe(Auth::id());
+        return $tache->id_user == Auth::id() ||
+            $tache->assigned_to == Auth::id() ||
+            $tache->estMembreEquipe(Auth::id());
     }
 
     private function peutAjouterDocuments(Tache $tache)
     {
-        return $tache->id_user == Auth::id() || 
-               $tache->assigned_to == Auth::id() || 
-               $tache->estMembreEquipe(Auth::id());
+        return $tache->id_user == Auth::id() ||
+            $tache->assigned_to == Auth::id() ||
+            $tache->estMembreEquipe(Auth::id());
     }
 
     private function peutCommenter(Tache $tache)
     {
-        return $tache->id_user == Auth::id() || 
-               $tache->assigned_to == Auth::id() || 
-               $tache->estMembreEquipe(Auth::id());
+        return $tache->id_user == Auth::id() ||
+            $tache->assigned_to == Auth::id() ||
+            $tache->estMembreEquipe(Auth::id());
     }
+
     private function creerNotification($userId, $type, $message, $url = null)
     {
         // Vérifier que l'utilisateur existe
-        if (!User::find($userId)) {
+        $user = User::find($userId);
+        if (!$user) {
             return;
         }
 
-        Notification::create([
+        // Créer la notification en base de données
+        $notification = Notification::create([
             'user_id' => $userId,
             'type' => $type,
             'message' => $message,
@@ -562,5 +661,104 @@ class TacheController extends Controller
             'lu' => false,
             'created_at' => now()
         ]);
+        $this->envoyerNotificationEmail($notification);
+
+        // Envoyer l'email de notification
+        try {
+            Mail::to($user->email)->send(new NotificationMail($user, $type, $message, $url));
+
+            // Log pour debug
+            Log::info('Email de notification envoyé', [
+                'user_id' => $userId,
+                'user_email' => $user->email,
+                'type' => $type,
+                'message' => $message
+            ]);
+        } catch (\Exception $e) {
+            // En cas d'erreur d'envoi d'email, on log l'erreur mais on ne bloque pas le processus
+            Log::error('Erreur lors de l\'envoi de l\'email de notification: ' . $e->getMessage(), [
+                'user_id' => $userId,
+                'user_email' => $user->email,
+                'type' => $type,
+                'error' => $e->getMessage()
+            ]);
+        }
+    }
+
+    /**
+     * Calculer la date de fin basée sur la durée prévue et le statut
+     */
+    private function calculerDateFin($dateDebut, $dureePrevueJours, $statut)
+    {
+        $dateDebut = Carbon::parse($dateDebut);
+
+        switch ($statut) {
+            case 'En cours':
+                return $dateDebut->copy()->addDays($dureePrevueJours);
+
+            case 'En revision':
+                // Maximum 2 jours pour la révision
+                return $dateDebut->copy()->addDays($dureePrevueJours + 2);
+
+            case 'A faire':
+            case 'Final':
+            default:
+                return $dateDebut->copy()->addDays($dureePrevueJours);
+        }
+    }
+
+    /**
+     * Mettre à jour les dates lors du changement de statut
+     */
+    private function mettreAJourDatesStatut(Tache $tache, $nouveauStatut, &$updateData)
+    {
+        $maintenant = Carbon::now();
+
+        switch ($nouveauStatut) {
+            case 'En cours':
+                // Si on passe en cours et qu'il n'y a pas de date de début, l'initialiser
+                if (!$tache->date_debut) {
+                    $updateData['date_debut'] = $maintenant->toDateString();
+
+                    // Calculer la date de fin si on a une durée prévue
+                    if ($tache->duree_prevue_jours) {
+                        $updateData['date_fin'] = $maintenant->copy()->addDays($tache->duree_prevue_jours)->toDateString();
+                    }
+                } else if ($tache->duree_prevue_jours) {
+                    $updateData['date_fin'] = $this->calculerDateFin($tache->date_debut, $tache->duree_prevue_jours, $nouveauStatut);
+                }
+                break;
+
+            case 'En revision':
+                if ($tache->date_fin) {
+                    $dateFin = Carbon::parse($tache->date_fin);
+                    $updateData['date_fin'] = $dateFin->copy()->addDays(2)->toDateString();
+                } else if ($tache->date_debut && $tache->duree_prevue_jours) {
+                    $updateData['date_fin'] = $this->calculerDateFin($tache->date_debut, $tache->duree_prevue_jours, $nouveauStatut);
+                }
+                break;
+
+            case 'Final':
+                break;
+
+            case 'A faire':
+                if ($tache->statut == 'En revision') {
+                    // Si c'est un refus de validation, on peut garder les dates existantes
+                    // ou les ajuster selon les besoins métier
+                }
+                break;
+        }
+    }
+    private function envoyerNotificationEmail($notification)
+    {
+        $user = $notification->user;
+        if ($user && $user->email) {
+            Mail::to($user->email)->send(new NotificationMail(
+                $user,
+                $notification->type,
+                $notification->message,
+                $notification->url
+            ));
+        }
     }
 }

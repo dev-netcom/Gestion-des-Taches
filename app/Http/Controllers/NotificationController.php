@@ -6,6 +6,8 @@ use App\Models\Notification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use App\Mail\NotificationMail;
+use Illuminate\Support\Facades\Mail;
 
 class NotificationController extends Controller
 {
@@ -61,7 +63,7 @@ class NotificationController extends Controller
                 'line' => $e->getLine(),
                 'file' => $e->getFile()
             ]);
-            
+
             return response()->json([
                 'success' => false,
                 'error' => 'Erreur lors du chargement des notifications',
@@ -103,7 +105,7 @@ class NotificationController extends Controller
 
         } catch (\Exception $e) {
             Log::error('Erreur lors du marquage comme lu: ' . $e->getMessage());
-            
+
             if (request()->wantsJson() || request()->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -139,7 +141,7 @@ class NotificationController extends Controller
 
         } catch (\Exception $e) {
             Log::error('Erreur lors du marquage de toutes les notifications: ' . $e->getMessage());
-            
+
             if (request()->wantsJson() || request()->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -183,7 +185,7 @@ class NotificationController extends Controller
 
         } catch (\Exception $e) {
             Log::error('Erreur lors de la suppression: ' . $e->getMessage());
-            
+
             if (request()->wantsJson() || request()->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -219,7 +221,7 @@ class NotificationController extends Controller
 
         } catch (\Exception $e) {
             Log::error('Erreur lors de la suppression de toutes les notifications lues: ' . $e->getMessage());
-            
+
             if (request()->wantsJson() || request()->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -230,4 +232,19 @@ class NotificationController extends Controller
             return back()->with('error', 'Erreur lors de la suppression des notifications');
         }
     }
+    private function envoyerNotificationEmail($notification)
+{
+    $user = $notification->user;
+
+    // Assure-toi que l'utilisateur a bien une adresse e-mail
+    if ($user && $user->email) {
+        Mail::to($user->email)->send(new NotificationMail(
+            $user,
+            $notification->type,
+            $notification->message,
+            $notification->url
+        ));
+    }
+}
+    
 }
