@@ -51,17 +51,11 @@
                         </div>
                         <div class="col-md-6">
                             <div class="mb-3">
-                                <label for="statut" class="form-label">Statut *</label>
-                                <select class="form-select @error('statut') is-invalid @enderror" 
-                                        id="statut" name="statut" required>
-                                    <option value="A faire" {{ old('statut') == 'A faire' ? 'selected' : '' }}>À faire</option>
-                                    <option value="En cours" {{ old('statut') == 'En cours' ? 'selected' : '' }}>En cours</option>
-                                    <option value="En revision" {{ old('statut') == 'En revision' ? 'selected' : '' }}>En révision</option>
-                                    <option value="Final" {{ old('statut') == 'Final' ? 'selected' : '' }}>Final</option>
-                                </select>
-                                @error('statut')
-                                    <div class="invalid-feedback">{{ $message }}</div>
-                                @enderror
+                                <label class="form-label">Statut</label>
+                                <div class="form-control-plaintext">
+                                    <span class="badge bg-secondary">À faire</span>
+                                    <small class="text-muted d-block">Le statut sera automatiquement défini sur "À faire"</small>
+                                </div>
                             </div>
                         </div>
                     </div>

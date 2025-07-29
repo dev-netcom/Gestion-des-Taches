@@ -59,15 +59,11 @@ class Tache extends Model
         return $this->belongsToMany(User::class, 'tache_equipe')->withTimestamps();
     }
 
-    /**
-     * Relation avec les commentaires
-     */
     public function commentaires()
     {
         return $this->hasMany(TacheCommentaire::class);
     }
 
-    // Méthodes utilitaires existantes
     public function peutGererEquipe($userId)
     {
         return $this->assigned_to == $userId;
@@ -83,10 +79,6 @@ class Tache extends Model
         return $this->equipe()->where('user_id', $userId)->exists() ||
             $this->assigned_to == $userId;
     }
-
-    /**
-     * Méthodes utilitaires pour les badges et couleurs
-     */
     public function getStatutBadgeAttribute()
     {
         $badges = [
@@ -98,12 +90,6 @@ class Tache extends Model
 
         return $badges[$this->statut] ?? 'secondary';
     }
-
-    // Nouvelles méthodes pour la gestion des dates
-
-    /**
-     * Calculer la date de fin basée sur la date de début et la durée prévue
-     */
     public function calculerDateFin($dateDebut = null, $dureePrevue = null)
     {
         $dateDebut = $dateDebut ? Carbon::parse($dateDebut) : ($this->date_debut ? Carbon::parse($this->date_debut) : Carbon::now());
@@ -127,10 +113,6 @@ class Tache extends Model
                 return $dateDebut->copy()->addDays($duree);
         }
     }
-
-    /**
-     * Vérifier si la tâche est en retard
-     */
     public function estEnRetard()
     {
         if (!$this->date_fin || $this->statut === 'Final') {
@@ -139,10 +121,6 @@ class Tache extends Model
 
         return Carbon::now()->gt(Carbon::parse($this->date_fin));
     }
-
-    /**
-     * Obtenir le nombre de jours restants
-     */
     public function getJoursRestants()
     {
         if (!$this->date_fin || $this->statut === 'Final') {
@@ -174,19 +152,15 @@ class Tache extends Model
 
         switch ($nouveauStatut) {
             case 'En cours':
-                // Si pas de date de début, l'initialiser à maintenant
                 if (!$this->date_debut) {
                     $this->date_debut = $maintenant->toDateString();
                 }
-
-                // Calculer la date de fin si on a une durée prévue
                 if ($this->duree_prevue_jours) {
                     $this->date_fin = $this->calculerDateFin()->toDateString();
                 }
                 break;
 
             case 'En revision':
-                // Ajouter 2 jours maximum pour la révision
                 if ($this->date_fin) {
                     $dateFin = Carbon::parse($this->date_fin);
                     $this->date_fin = $dateFin->copy()->addDays(2)->toDateString();
@@ -207,8 +181,6 @@ class Tache extends Model
                 break;
         }
     }
-
-    // Scopes
     public function scopeCreatedBy($query, $userId)
     {
         return $query->where('id_user', $userId);
@@ -248,7 +220,27 @@ class Tache extends Model
         if ($this->statut === 'En revision' && $diffHeures <= 12 && $diffHeures > 11) {
             $this->notifierEcheance('Il reste moins de 12h pour la révision de la tâche "' . $this->nom . '"', 'danger');
         }
+
+        // ✅ Remplacer $now par $maintenant ici :
+        if ($maintenant->greaterThan($this->date_fin) && !in_array($this->statut, ['Terminée', 'Validée'])) {
+            if (!$this->notifications()->where('type', 'delai_depasse')->exists()) {
+                $this->notifications()->create([
+                    'type' => 'delai_depasse',
+                    'message' => 'La tâche "' . $this->titre . '" est en retard.',
+                    'user_id' => $this->createur_id,
+                    'url' => route('taches.show', $this->id)
+                ]);
+
+                Mail::to($this->createur->email)->send(new NotificationMail(
+                    $this->createur,
+                    'delai_depasse',
+                    'La tâche "' . $this->titre . '" a dépassé son délai de livraison.',
+                    route('taches.show', $this->id)
+                ));
+            }
+        }
     }
+
     public function notifierEcheance($message, $type)
     {
         $destinataires = [$this->assigned_to, $this->id_user];
@@ -269,6 +261,7 @@ class Tache extends Model
                     'lu' => false,
                 ]);
             }
+
         }
     }
 

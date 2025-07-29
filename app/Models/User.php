@@ -15,6 +15,8 @@ class User extends Authenticatable implements JWTSubject
         'nom',
         'email',
         'password',
+        'role',
+        'is_active'
     ];
 
     protected $hidden = [
@@ -83,5 +85,30 @@ class User extends Authenticatable implements JWTSubject
     public function notifications()
     {
         return $this->hasMany(Notification::class, 'user_id');
+    }
+    public function isAdmin()
+    {
+        return $this->role === 'admin';
+    }
+    public function isUser()
+    {
+        return $this->role === 'user';
+    }
+
+    public function isActive()
+    {
+        return $this->is_active;
+    }
+
+    // Scope pour les administrateurs
+    public function scopeAdmins($query)
+    {
+        return $query->where('role', 'admin');
+    }
+
+    // Scope pour les utilisateurs actifs
+    public function scopeActive($query)
+    {
+        return $query->where('is_active', true);
     }
 }

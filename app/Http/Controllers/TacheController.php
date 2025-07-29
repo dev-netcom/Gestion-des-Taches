@@ -3,11 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\Tache;
+use Symfony\Component\HttpFoundation\Response;
 use App\Models\TacheCommentaire;
 use App\Models\User;
 use App\Models\TacheDocument;
 use App\Models\TacheEquipe;
 use App\Models\TacheRessource;
+use App\Models\TacheRessourceDisponible;
 use App\Models\Notification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -15,6 +17,7 @@ use Illuminate\Support\Facades\Storage;
 use Carbon\Carbon;
 use App\Mail\NotificationMail;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Log;
 
 class TacheController extends Controller
@@ -54,7 +57,7 @@ class TacheController extends Controller
             'nom' => 'required|string|max:255',
             'desc' => 'required|string',
             'assigned_to' => 'required|exists:users,id',
-            'statut' => 'required|in:A faire,En cours,En revision,Final',
+            // Retirer la validation du statut car il sera forcé à "A faire"
             'date_debut' => 'nullable|date|after_or_equal:today',
             'duree_prevue_jours' => 'nullable|integer|min:1|max:365',
             'documents.*' => 'file|max:10240|mimes:pdf,doc,docx,jpg,jpeg,png,gif'
@@ -63,7 +66,7 @@ class TacheController extends Controller
         // Calculer la date de fin basée sur la durée prévue et le statut
         $dateFin = null;
         if ($request->date_debut && $request->duree_prevue_jours) {
-            $dateFin = $this->calculerDateFin($request->date_debut, $request->duree_prevue_jours, $request->statut);
+            $dateFin = $this->calculerDateFin($request->date_debut, $request->duree_prevue_jours, 'A faire');
         }
 
         $tache = Tache::create([
@@ -71,7 +74,7 @@ class TacheController extends Controller
             'desc' => $request->desc,
             'id_user' => Auth::id(),
             'assigned_to' => $request->assigned_to,
-            'statut' => $request->statut,
+            'statut' => 'A faire', // Forcer le statut à "A faire"
             'date_debut' => $request->date_debut,
             'date_fin' => $dateFin,
             'duree_prevue_jours' => $request->duree_prevue_jours
@@ -468,46 +471,121 @@ class TacheController extends Controller
 
     public function ajouterRessource(Request $request, Tache $tache)
     {
-        // Seul l'assigné peut demander des ressources
-        if ($tache->assigned_to != Auth::id()) {
-            return redirect()->route('dashboard')->with('error', 'Seul l\'assigné peut demander des ressources');
+        // Vérifier que seul l'assigné peut demander des ressources
+        if ($tache->assigned_to !== Auth::id()) {
+            return back()->with('error', 'Seul l\'assigné de la tâche peut demander des ressources.');
         }
 
-        $request->validate([
-            'nom_ressource' => 'required|string|max:255',
-            'type_ressource' => 'required|in:matériel,logiciel,espace,transport,financier,humain,service',
-            'description' => 'required|string',
-            'quantite' => 'required|string|max:255',
-            'date_debut_souhaitee' => 'required|date',
-            'date_fin_souhaitee' => 'nullable|date|after_or_equal:date_debut_souhaitee',
-            'priorite' => 'required|in:faible,normale,élevée'
-        ]);
+        $typedemande = $request->input('type_demande', 'predefinie');
 
-        $ressource = TacheRessource::create([
-            'tache_id' => $tache->id,
-            'nom_ressource' => $request->nom_ressource,
-            'type_ressource' => $request->type_ressource,
-            'description' => $request->description,
-            'quantite' => $request->quantite,
-            'date_debut_souhaitee' => $request->date_debut_souhaitee,
-            'date_fin_souhaitee' => $request->date_fin_souhaitee,
-            'priorite' => $request->priorite,
-            'demande_par' => Auth::id(),
-            'statut' => 'demandé',
-            'date_demande' => now()
-        ]);
+        if ($typedemande === 'predefinie') {
+            // Demande de ressource existante
+            $request->validate([
+                'ressource_disponible_id' => 'required|exists:ressources_disponibles,id',
+                'quantite' => 'required|string|max:255',
+                'priorite' => 'required|in:faible,normale,élevée',
+                'date_debut_souhaitee' => 'required|date|after_or_equal:today',
+                'date_fin_souhaitee' => 'nullable|date|after_or_equal:date_debut_souhaitee',
+                'description_predefinie' => 'nullable|string|max:1000'
+            ]);
 
-        // Notification détaillée au créateur
+            $ressourceDisponible = \App\Models\RessourceDisponible::find($request->ressource_disponible_id);
+
+            $tacheRessource = \App\Models\TacheRessource::create([
+                'tache_id' => $tache->id,
+                'ressource_disponible_id' => $ressourceDisponible->id,
+                'nom_ressource' => $ressourceDisponible->nom_ressource,
+                'type_ressource' => $ressourceDisponible->type_ressource,
+                'description' => $request->description_predefinie ?: "Demande de: {$ressourceDisponible->nom_ressource}",
+                'quantite' => $request->quantite,
+                'priorite' => $request->priorite,
+                'statut' => 'demandé',
+                'date_debut_souhaitee' => $request->date_debut_souhaitee,
+                'date_fin_souhaitee' => $request->date_fin_souhaitee,
+                'date_demande' => now(),
+                'demande_par' => Auth::id(),
+                'est_personnalisee' => false
+            ]);
+
+            $message = "Demande de ressource '{$ressourceDisponible->nom_ressource}' envoyée avec succès!";
+            $nomRessource = $ressourceDisponible->nom_ressource;
+
+        } else {
+            // Demande personnalisée
+            $request->validate([
+                'nom_ressource' => 'required|string|max:255',
+                'type_ressource' => 'required|in:matériel,logiciel,espace,transport,financier,humain,service',
+                'description' => 'required|string|max:1000',
+                'quantite' => 'required|string|max:255',
+                'priorite' => 'required|in:faible,normale,élevée',
+                'date_debut_souhaitee' => 'required|date|after_or_equal:today',
+                'date_fin_souhaitee' => 'nullable|date|after_or_equal:date_debut_souhaitee'
+            ]);
+
+            $tacheRessource = \App\Models\TacheRessource::create([
+                'tache_id' => $tache->id,
+                'ressource_disponible_id' => null,
+                'nom_ressource' => $request->nom_ressource,
+                'type_ressource' => $request->type_ressource,
+                'description' => $request->description,
+                'quantite' => $request->quantite,
+                'priorite' => $request->priorite,
+                'statut' => 'demandé',
+                'date_debut_souhaitee' => $request->date_debut_souhaitee,
+                'date_fin_souhaitee' => $request->date_fin_souhaitee,
+                'date_demande' => now(),
+                'demande_par' => Auth::id(),
+                'est_personnalisee' => true
+            ]);
+
+            $message = "Demande personnalisée '{$request->nom_ressource}' envoyée avec succès!";
+            $nomRessource = $request->nom_ressource;
+        }
+
+        // ====== NOTIFICATIONS AMÉLIORÉES ======
+
+        // 1. Notification au créateur de la tâche (avec email)
         $this->creerNotification(
             $tache->id_user,
             'ressource_demandee',
-            "Demande de ressource pour la tâche \"{$tache->nom}\" : {$request->nom_ressource} ({$request->type_ressource}) - Priorité: {$request->priorite}",
+            "💼 " . Auth::user()->nom . " a demandé la ressource \"{$nomRessource}\" pour la tâche \"{$tache->nom}\"",
             route('taches.show', $tache)
         );
 
-        return back()->with('success', 'Ressource demandée avec succès! Le créateur de la tâche a été notifié.');
+        // 2. Notifications aux admins (avec email)
+        $admins = \App\Models\User::where('role', 'admin')->get();
+        foreach ($admins as $admin) {
+            $typeMessage = $typedemande === 'personnalisee' ? 'personnalisée' : 'standard';
+            $prioriteIcon = $this->getPrioriteIcon($request->priorite);
+
+            $this->creerNotification(
+                $admin->id,
+                'ressource_demandee',
+                "🔧 Nouvelle demande de ressource {$typeMessage} {$prioriteIcon}\n" .
+                "👤 Demandeur: " . Auth::user()->nom . "\n" .
+                "📋 Tâche: \"{$tache->nom}\"\n" .
+                "🎯 Ressource: \"{$nomRessource}\"\n" .
+                "⏰ Priorité: {$request->priorite}",
+                route('admin.ressources.index')
+            );
+        }
+
+        // 3. Log de l'activité
+        Log::info('Nouvelle demande de ressource créée', [
+            'tache_id' => $tache->id,
+            'tache_nom' => $tache->nom,
+            'ressource_nom' => $nomRessource,
+            'type_ressource' => $typedemande === 'predefinie' ? $ressourceDisponible->type_ressource : $request->type_ressource,
+            'priorite' => $request->priorite,
+            'demande_par' => Auth::id(),
+            'demande_par_nom' => Auth::user()->nom,
+            'est_personnalisee' => $typedemande === 'personnalisee'
+        ]);
+
+        return back()->with('success', $message);
     }
 
+    // Méthode gererRessource() mise à jour avec notifications complètes
     public function gererRessource(Request $request, Tache $tache, TacheRessource $ressource)
     {
         // Seul le créateur peut gérer les ressources
@@ -522,43 +600,480 @@ class TacheController extends Controller
         ]);
 
         $ancienStatut = $ressource->statut;
+        $nouveauStatut = $request->statut;
+        $commentaires = $request->commentaires;
+        $quantiteFournie = $request->quantite_fournie ?: $ressource->quantite;
 
+        // ====== VÉRIFICATION DU STOCK AVANT ALLOCATION ======
+        if (
+            in_array($nouveauStatut, ['Accepté', 'Fourni']) &&
+            !in_array($ancienStatut, ['Accepté', 'Fourni']) &&
+            $ressource->ressource_disponible_id &&
+            !$ressource->est_personnalisee
+        ) {
+
+            $ressourceDisponible = $ressource->ressourceDisponible;
+
+            if ($ressourceDisponible) {
+                $stockActuel = $this->extraireQuantiteNumerique($ressourceDisponible->quantite_disponible);
+                $quantiteNumerique = $this->extraireQuantiteNumerique($quantiteFournie);
+
+                if (!$ressourceDisponible->est_disponible || $stockActuel < $quantiteNumerique) {
+                    return back()->with(
+                        'error',
+                        "❌ Stock insuffisant pour cette allocation !\n" .
+                        "📦 Ressource: \"{$ressourceDisponible->nom_ressource}\"\n" .
+                        "📊 Stock disponible: {$ressourceDisponible->quantite_disponible}\n" .
+                        "📈 Quantité demandée: {$quantiteFournie}\n" .
+                        "💡 Veuillez ajuster la quantité ou réapprovisionner le stock."
+                    );
+                }
+            }
+        }
+
+        // **LOGIQUE DE GESTION DU STOCK** (avec vérifications renforcées)
+        if ($ressource->ressource_disponible_id && !$ressource->est_personnalisee) {
+            $ressourceDisponible = $ressource->ressourceDisponible;
+
+            if ($ressourceDisponible) {
+                if (!in_array($ancienStatut, ['Accepté', 'Fourni']) && in_array($nouveauStatut, ['Accepté', 'Fourni'])) {
+                    if (!$this->decrementerStock($ressourceDisponible, $ressource, $request->quantite_fournie)) {
+                        return back()->with('error', 'Erreur lors de l\'allocation de la ressource. Stock insuffisant.');
+                    }
+                } elseif (in_array($ancienStatut, ['Accepté', 'Fourni']) && $nouveauStatut === 'Refusé') {
+                    $this->incrementerStock($ressourceDisponible, $ressource);
+                } elseif (in_array($ancienStatut, ['Accepté', 'Fourni']) && in_array($nouveauStatut, ['Accepté', 'Fourni'])) {
+                    $this->ajusterStock($ressourceDisponible, $ressource, $request->quantite_fournie);
+                }
+            }
+        }
+
+        // Mettre à jour la ressource
         $ressource->update([
-            'statut' => $request->statut,
-            'commentaires' => $request->commentaires,
-            'quantite_fournie' => $request->quantite_fournie,
+            'statut' => $nouveauStatut,
+            'commentaires' => $commentaires,
+            'quantite_fournie' => $quantiteFournie,
             'fourni_par' => Auth::id(),
             'date_reponse' => now()
         ]);
 
-        // Notification détaillée à l'assigné selon le statut
-        $messages = [
-            'Accepté' => "✅ Ressource acceptée : \"{$ressource->nom_ressource}\" pour la tâche \"{$tache->nom}\"",
-            'Refusé' => "❌ Ressource refusée : \"{$ressource->nom_ressource}\" pour la tâche \"{$tache->nom}\"",
-            'Fourni' => "✅ Ressource fournie : \"{$ressource->nom_ressource}\" pour la tâche \"{$tache->nom}\""
-        ];
+        // ====== NOTIFICATIONS COMPLÈTES POUR LA RÉPONSE ======
 
-        $message = $messages[$request->statut];
-
-        // Ajouter les commentaires s'ils existent
-        if ($request->commentaires) {
-            $message .= " - Commentaire: " . $request->commentaires;
-        }
+        // 1. Notification au demandeur (assigné de la tâche) - avec email
+        $messageDemandeur = $this->genererMessageReponseRessource($ressource, $nouveauStatut, $commentaires);
 
         $this->creerNotification(
-            $tache->assigned_to,
+            $ressource->demande_par,
             'ressource_reponse',
-            $message,
+            $messageDemandeur,
             route('taches.show', $tache)
         );
 
-        $statusMessages = [
-            'Accepté' => 'Ressource acceptée avec succès! L\'assigné a été notifié.',
-            'Refusé' => 'Ressource refusée avec succès! L\'assigné a été notifié.',
-            'Fourni' => 'Ressource marquée comme fournie avec succès! L\'assigné a été notifié.'
+        // 2. Notification aux autres membres de l'équipe (si applicable)
+        $participantsIds = collect([$tache->assigned_to])
+            ->merge($tache->equipe->pluck('user_id'))
+            ->unique()
+            ->filter(function ($id) use ($ressource) {
+                return $id != Auth::id() && $id != $ressource->demande_par;
+            });
+
+        foreach ($participantsIds as $userId) {
+            $messageEquipe = "🔧 Mise à jour de ressource sur la tâche \"{$tache->nom}\"\n" .
+                "📦 Ressource: \"{$ressource->nom_ressource}\"\n" .
+                "📊 Nouveau statut: {$this->getStatutIcon($nouveauStatut)} {$nouveauStatut}\n" .
+                "👤 Géré par: " . Auth::user()->nom;
+
+            $this->creerNotification(
+                $userId,
+                'ressource_update',
+                $messageEquipe,
+                route('taches.show', $tache)
+            );
+        }
+
+        // 3. Notification aux admins pour suivi
+        $admins = \App\Models\User::where('role', 'admin')
+            ->where('id', '!=', Auth::id())
+            ->get();
+
+        foreach ($admins as $admin) {
+            $messageAdmin = "📊 Réponse à une demande de ressource\n" .
+                "👤 Gestionnaire: " . Auth::user()->nom . "\n" .
+                "📋 Tâche: \"{$tache->nom}\"\n" .
+                "🎯 Ressource: \"{$ressource->nom_ressource}\"\n" .
+                "📈 Statut: {$ancienStatut} → {$this->getStatutIcon($nouveauStatut)} {$nouveauStatut}";
+
+            if ($commentaires) {
+                $messageAdmin .= "\n💬 Commentaire: " . Str::limit($commentaires, 100);
+            }
+
+            $this->creerNotification(
+                $admin->id,
+                'ressource_admin_update',
+                $messageAdmin,
+                route('admin.ressources.index')
+            );
+        }
+
+        // 4. Log détaillé
+        Log::info('Réponse à une demande de ressource', [
+            'tache_id' => $tache->id,
+            'tache_nom' => $tache->nom,
+            'ressource_id' => $ressource->id,
+            'ressource_nom' => $ressource->nom_ressource,
+            'ancien_statut' => $ancienStatut,
+            'nouveau_statut' => $nouveauStatut,
+            'quantite_fournie' => $quantiteFournie,
+            'commentaires' => $commentaires,
+            'demande_par' => $ressource->demande_par,
+            'gere_par' => Auth::id(),
+            'gere_par_nom' => Auth::user()->nom
+        ]);
+
+        $messageSuccess = $this->genererMessageSuccessGestion($nouveauStatut, $ressource->nom_ressource);
+
+        return back()->with('success', $messageSuccess);
+    }
+    private function genererMessageReponseRessource($ressource, $nouveauStatut, $commentaires = null)
+    {
+        $gestionnaire = Auth::user()->nom;
+        $statutIcon = $this->getStatutIcon($nouveauStatut);
+
+        $message = "🔔 Réponse à votre demande de ressource\n" .
+            "📦 Ressource: \"{$ressource->nom_ressource}\"\n" .
+            "📊 Statut: {$statutIcon} {$nouveauStatut}\n" .
+            "👤 Géré par: {$gestionnaire}\n" .
+            "📋 Tâche: \"{$ressource->tache->nom}\"";
+
+        if ($nouveauStatut === 'Accepté') {
+            $message .= "\n✅ Votre demande a été acceptée !";
+            if ($ressource->quantite_fournie) {
+                $message .= "\n📊 Quantité allouée: {$ressource->quantite_fournie}";
+            }
+        } elseif ($nouveauStatut === 'Refusé') {
+            $message .= "\n❌ Votre demande a été refusée.";
+        } elseif ($nouveauStatut === 'Fourni') {
+            $message .= "\n🎉 La ressource vous a été fournie !";
+            if ($ressource->quantite_fournie) {
+                $message .= "\n📊 Quantité fournie: {$ressource->quantite_fournie}";
+            }
+        }
+
+        if ($commentaires) {
+            $message .= "\n💬 Commentaire: " . $commentaires;
+        }
+
+        return $message;
+    }
+
+    /**
+     * Générer le message de succès pour la gestion
+     */
+    private function genererMessageSuccessGestion($statut, $nomRessource)
+    {
+        $messages = [
+            'Accepté' => "✅ Demande de ressource \"{$nomRessource}\" acceptée avec succès !",
+            'Refusé' => "❌ Demande de ressource \"{$nomRessource}\" refusée.",
+            'Fourni' => "🎉 Ressource \"{$nomRessource}\" marquée comme fournie !"
         ];
 
-        return back()->with('success', $statusMessages[$request->statut]);
+        return $messages[$statut] ?? "Ressource \"{$nomRessource}\" mise à jour avec succès !";
+    }
+
+    /**
+     * Obtenir l'icône de priorité
+     */
+    private function getPrioriteIcon($priorite)
+    {
+        return match ($priorite) {
+            'élevée' => '🔴',
+            'normale' => '🟡',
+            'faible' => '🟢',
+            default => '⚪'
+        };
+    }
+
+    /**
+     * Obtenir l'icône de statut
+     */
+    private function getStatutIcon($statut)
+    {
+        return match ($statut) {
+            'demandé' => '⏳',
+            'Accepté' => '✅',
+            'Refusé' => '❌',
+            'Fourni' => '🎉',
+            default => '📊'
+        };
+    }
+
+
+    // Méthodes de gestion du stock - DÉJÀ IMPLÉMENTÉES
+
+    private function decrementerStock($ressourceDisponible, $ressource, $quantiteFournie = null)
+    {
+        try {
+            $quantiteADecrémenter = $quantiteFournie ?: $ressource->quantite;
+            $quantiteNumerique = $this->extraireQuantiteNumerique($quantiteADecrémenter);
+            $stockActuel = $this->extraireQuantiteNumerique($ressourceDisponible->quantite_disponible);
+
+            // VÉRIFICATIONS CRITIQUES
+            if ($quantiteNumerique <= 0) {
+                \Log::warning('Quantité invalide pour décrémentation', [
+                    'ressource_id' => $ressourceDisponible->id,
+                    'quantite' => $quantiteADecrémenter,
+                    'user_id' => Auth::id()
+                ]);
+                return false;
+            }
+
+            if ($stockActuel < $quantiteNumerique) {
+                \Log::error('Stock insuffisant détecté', [
+                    'ressource_id' => $ressourceDisponible->id,
+                    'ressource_nom' => $ressourceDisponible->nom_ressource,
+                    'stock_actuel' => $stockActuel,
+                    'quantite_demandee' => $quantiteNumerique,
+                    'user_id' => Auth::id(),
+                    'tache_id' => $ressource->tache_id
+                ]);
+
+                // Notifier les admins du problème
+                $this->notifierStockInsuffisant($ressourceDisponible, $ressource, $quantiteNumerique, $stockActuel);
+                return false;
+            }
+
+            $nouveauStock = $stockActuel - $quantiteNumerique;
+
+            // Créer l'historique de mouvement
+            if (class_exists('App\Models\RessourceMouvement')) {
+                \App\Models\RessourceMouvement::create([
+                    'ressource_disponible_id' => $ressourceDisponible->id,
+                    'tache_ressource_id' => $ressource->id,
+                    'user_id' => Auth::id(),
+                    'type_mouvement' => 'sortie',
+                    'quantite_avant' => $ressourceDisponible->quantite_disponible,
+                    'quantite_apres' => $this->formaterQuantite($nouveauStock, $ressourceDisponible->quantite_disponible),
+                    'quantite_mouvement' => $quantiteADecrémenter,
+                    'motif' => "Ressource acceptée/fournie pour la tâche: {$ressource->tache->nom}",
+                ]);
+            }
+
+            // Mettre à jour le stock
+            $ressourceDisponible->update([
+                'quantite_disponible' => $this->formaterQuantite($nouveauStock, $ressourceDisponible->quantite_disponible),
+                'est_disponible' => $nouveauStock > 0
+            ]);
+
+            // Vérifier si le stock devient critique
+            $this->verifierStockCritique($ressourceDisponible, $nouveauStock);
+
+            \Log::info('Stock décrementé avec succès', [
+                'ressource_id' => $ressourceDisponible->id,
+                'ancien_stock' => $stockActuel,
+                'nouveau_stock' => $nouveauStock,
+                'user_id' => Auth::id()
+            ]);
+
+            return true;
+
+        } catch (\Exception $e) {
+            \Log::error("Erreur lors de la décrémentation du stock: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    private function incrementerStock($ressourceDisponible, $ressource)
+    {
+        try {
+            $quantiteARestituer = $ressource->quantite_fournie ?: $ressource->quantite;
+            $quantiteNumerique = $this->extraireQuantiteNumerique($quantiteARestituer);
+            $stockActuel = $this->extraireQuantiteNumerique($ressourceDisponible->quantite_disponible);
+
+            if ($quantiteNumerique > 0) {
+                $nouveauStock = $stockActuel + $quantiteNumerique;
+
+                // Créer l'historique de mouvement
+                if (class_exists('App\Models\RessourceMouvement')) {
+                    \App\Models\RessourceMouvement::create([
+                        'ressource_disponible_id' => $ressourceDisponible->id,
+                        'tache_ressource_id' => $ressource->id,
+                        'user_id' => Auth::id(),
+                        'type_mouvement' => 'retour',
+                        'quantite_avant' => $ressourceDisponible->quantite_disponible,
+                        'quantite_apres' => $this->formaterQuantite($nouveauStock, $ressourceDisponible->quantite_disponible),
+                        'quantite_mouvement' => $quantiteARestituer,
+                        'motif' => "Ressource refusée pour la tâche: {$ressource->tache->nom}",
+                    ]);
+                }
+
+                // Mettre à jour le stock
+                $ressourceDisponible->update([
+                    'quantite_disponible' => $this->formaterQuantite($nouveauStock, $ressourceDisponible->quantite_disponible),
+                    'est_disponible' => $nouveauStock > 0
+                ]);
+            }
+        } catch (\Exception $e) {
+            \Log::error("Erreur lors de la restitution du stock: " . $e->getMessage());
+        }
+    }
+
+    // MÉTHODES UTILITAIRES À AJOUTER SI MANQUANTES
+
+    private function extraireQuantiteNumerique($quantiteString)
+    {
+        // Extraire le nombre de la chaîne de caractères
+        preg_match('/\d+(?:\.\d+)?/', $quantiteString, $matches);
+        return isset($matches[0]) ? (float) $matches[0] : 0;
+    }
+
+    private function formaterQuantite($nouvelleQuantite, $ancienFormat)
+    {
+        // Conserver le format de l'ancienne quantité
+        if (strpos($ancienFormat, 'unité') !== false) {
+            return $nouvelleQuantite . ' unités';
+        } elseif (strpos($ancienFormat, 'kg') !== false) {
+            return $nouvelleQuantite . ' kg';
+        } elseif (strpos($ancienFormat, 'L') !== false) {
+            return $nouvelleQuantite . ' L';
+        }
+
+        return (string) $nouvelleQuantite;
+    }
+
+    private function verifierStockCritique($ressourceDisponible, $nouveauStock)
+    {
+        // Stock critique si moins de 1 unité
+        if ($nouveauStock <= 1 && $ressourceDisponible->est_disponible) {
+            $admins = \App\Models\User::where('role', 'admin')->get();
+            foreach ($admins as $admin) {
+                \App\Models\Notification::create([
+                    'user_id' => $admin->id,
+                    'titre' => 'Stock critique',
+                    'message' => "⚠️ Stock critique pour la ressource \"{$ressourceDisponible->nom_ressource}\" (Reste: {$ressourceDisponible->quantite_disponible})",
+                    'type' => 'stock_critique',
+                    'url' => route('admin.ressources.show', $ressourceDisponible),
+                    'lu' => false
+                ]);
+            }
+        }
+    }
+
+    private function notifierStockInsuffisant($ressourceDisponible, $ressource, $quantiteDemandee, $stockActuel)
+    {
+        $admins = \App\Models\User::where('role', 'admin')->get();
+        foreach ($admins as $admin) {
+            $this->creerNotification(
+                $admin->id,
+                'stock_insuffisant',
+                "❌ STOCK INSUFFISANT DÉTECTÉ\n" .
+                "📦 Ressource: \"{$ressourceDisponible->nom_ressource}\"\n" .
+                "📊 Stock disponible: {$stockActuel}\n" .
+                "📈 Quantité demandée: {$quantiteDemandee}\n" .
+                "📋 Tâche: \"{$ressource->tache->nom}\"\n" .
+                "👤 Demandeur: " . ($ressource->demandePar->nom ?? 'N/A') . "\n" .
+                "🛡️ Action automatiquement bloquée",
+                route('admin.ressources.show', $ressourceDisponible)
+            );
+        }
+    }
+
+    /**
+     * NOUVELLE MÉTHODE : Ajuster le stock lors d'un changement de quantité
+     */
+    private function ajusterStock($ressourceDisponible, $ressource, $nouvelleQuantite)
+    {
+        try {
+            $ancienneQuantite = $this->extraireQuantiteNumerique($ressource->quantite_fournie ?: $ressource->quantite);
+            $nouvelleQuantiteNumerique = $this->extraireQuantiteNumerique($nouvelleQuantite);
+            $stockActuel = $this->extraireQuantiteNumerique($ressourceDisponible->quantite_disponible);
+
+            $difference = $nouvelleQuantiteNumerique - $ancienneQuantite;
+
+            if ($difference > 0) {
+                // Besoin de plus de ressources
+                if ($stockActuel < $difference) {
+                    \Log::error('Stock insuffisant pour ajustement', [
+                        'ressource_id' => $ressourceDisponible->id,
+                        'stock_actuel' => $stockActuel,
+                        'difference_requise' => $difference
+                    ]);
+                    return false;
+                }
+                $nouveauStock = $stockActuel - $difference;
+            } else {
+                // Libération de ressources
+                $nouveauStock = $stockActuel + abs($difference);
+            }
+
+            $ressourceDisponible->update([
+                'quantite_disponible' => $this->formaterQuantite($nouveauStock, $ressourceDisponible->quantite_disponible),
+                'est_disponible' => $nouveauStock > 0
+            ]);
+
+            return true;
+
+        } catch (\Exception $e) {
+            \Log::error("Erreur lors de l'ajustement du stock: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * API pour récupérer les ressources disponibles par type - AMÉLIORÉE
+     */
+    public function getRessourcesDisponibles(Request $request)
+    {
+        $type = $request->get('type');
+
+        if (!$type) {
+            return response()->json(['error' => 'Type de ressource requis'], 400);
+        }
+
+        try {
+            $ressources = \App\Models\RessourceDisponible::where('type_ressource', $type)
+                ->orderByDesc('est_disponible') // Disponibles en premier
+                ->orderBy('nom_ressource')
+                ->get([
+                    'id',
+                    'nom_ressource',
+                    'description',
+                    'quantite_disponible',
+                    'est_disponible',
+                    'localisation',
+                    'type_ressource'
+                ]);
+
+            // Ajouter des informations supplémentaires pour chaque ressource
+            $ressources = $ressources->map(function ($ressource) {
+                return [
+                    'id' => $ressource->id,
+                    'nom_ressource' => $ressource->nom_ressource,
+                    'description' => $ressource->description,
+                    'quantite_disponible' => $ressource->quantite_disponible,
+                    'est_disponible' => $ressource->est_disponible,
+                    'localisation' => $ressource->localisation,
+                    'type_ressource' => $ressource->type_ressource,
+                    'statut_text' => $ressource->est_disponible ? 'Disponible' : 'Indisponible',
+                    'statut_color' => $ressource->est_disponible ? 'success' : 'danger',
+                ];
+            });
+
+            return response()->json([
+                'success' => true,
+                'ressources' => $ressources,
+                'total' => $ressources->count(),
+                'disponibles' => $ressources->where('est_disponible', true)->count(),
+                'indisponibles' => $ressources->where('est_disponible', false)->count()
+            ]);
+
+        } catch (\Exception $e) {
+            \Log::error('Erreur lors de la récupération des ressources: ' . $e->getMessage());
+
+            return response()->json([
+                'error' => 'Erreur lors de la récupération des ressources',
+                'message' => 'Veuillez réessayer plus tard'
+            ], 500);
+        }
     }
 
     public function supprimerDocument(TacheDocument $document)
@@ -625,6 +1140,12 @@ class TacheController extends Controller
     // Méthodes privées pour vérifier les permissions
     private function peutVoirTache(Tache $tache)
     {
+        $user = Auth::user();
+
+        // ADMIN A ACCÈS À TOUT
+        if ($user->role === 'admin') {
+            return true;
+        }
         return $tache->id_user == Auth::id() ||
             $tache->assigned_to == Auth::id() ||
             $tache->estMembreEquipe(Auth::id());
@@ -639,6 +1160,12 @@ class TacheController extends Controller
 
     private function peutCommenter(Tache $tache)
     {
+        $user = Auth::user();
+
+        // ADMIN A ACCÈS À TOUT
+        if ($user->role === 'admin') {
+            return true;
+        }
         return $tache->id_user == Auth::id() ||
             $tache->assigned_to == Auth::id() ||
             $tache->estMembreEquipe(Auth::id());
@@ -649,6 +1176,10 @@ class TacheController extends Controller
         // Vérifier que l'utilisateur existe
         $user = User::find($userId);
         if (!$user) {
+            Log::warning('Tentative de création de notification pour utilisateur inexistant', [
+                'user_id' => $userId,
+                'type' => $type
+            ]);
             return;
         }
 
@@ -661,28 +1192,31 @@ class TacheController extends Controller
             'lu' => false,
             'created_at' => now()
         ]);
-        $this->envoyerNotificationEmail($notification);
 
         // Envoyer l'email de notification
         try {
             Mail::to($user->email)->send(new NotificationMail($user, $type, $message, $url));
 
-            // Log pour debug
-            Log::info('Email de notification envoyé', [
+            Log::info('Notification créée et email envoyé', [
+                'notification_id' => $notification->id,
                 'user_id' => $userId,
                 'user_email' => $user->email,
                 'type' => $type,
-                'message' => $message
+                'message_preview' => Str::limit($message, 100)
             ]);
         } catch (\Exception $e) {
-            // En cas d'erreur d'envoi d'email, on log l'erreur mais on ne bloque pas le processus
-            Log::error('Erreur lors de l\'envoi de l\'email de notification: ' . $e->getMessage(), [
+            Log::error('Erreur lors de l\'envoi de l\'email de notification', [
+                'notification_id' => $notification->id,
                 'user_id' => $userId,
                 'user_email' => $user->email,
                 'type' => $type,
-                'error' => $e->getMessage()
+                'error' => $e->getMessage(),
+                'line' => $e->getLine(),
+                'file' => $e->getFile()
             ]);
         }
+
+        return $notification;
     }
 
     /**
@@ -760,5 +1294,67 @@ class TacheController extends Controller
                 $notification->url
             ));
         }
+    }
+    public function downloadDocument($documentId)
+    {
+        try {
+            // Récupérer le document (ajuste selon ton modèle)
+            $document = \App\Models\Document::findOrFail($documentId);
+
+            // Récupérer la tâche associée
+            $tache = $document->tache;
+
+            // Vérifier les permissions
+            if (!$this->canAccessTache($tache)) {
+                abort(403, 'Accès non autorisé à ce document');
+            }
+
+            // Construire le chemin du fichier
+            $filePath = storage_path('app/documents/' . $document->nom_fichier);
+
+            // Vérifier que le fichier existe
+            if (!file_exists($filePath)) {
+                return back()->with('error', 'Fichier non trouvé');
+            }
+
+            // Nom du fichier pour le téléchargement
+            $fileName = $document->nom_original ?? $document->nom_fichier;
+
+            // Retourner le téléchargement
+            return response()->download($filePath, $fileName);
+
+        } catch (\Exception $e) {
+            return back()->with('error', 'Erreur lors du téléchargement du document');
+        }
+    }
+
+    /**
+     * Vérifier si l'utilisateur peut accéder à une tâche
+     */
+    private function canAccessTache($tache)
+    {
+        $user = auth()->user();
+
+        // Admin a accès à tout
+        if ($user->role === 'admin') {
+            return true;
+        }
+
+        // Créateur de la tâche
+        if ($tache->id_user === $user->id) {
+            return true;
+        }
+
+        // Assigné à la tâche
+        if ($tache->assigned_to === $user->id) {
+            return true;
+        }
+
+        // Membre de l'équipe
+        if ($tache->equipe && $tache->equipe->contains('user_id', $user->id)) {
+            return true;
+        }
+
+        return false;
     }
 }

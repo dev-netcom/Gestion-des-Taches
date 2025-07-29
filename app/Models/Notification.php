@@ -23,14 +23,10 @@ class Notification extends Model
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
-
-    // Relations
     public function user()
     {
         return $this->belongsTo(User::class);
     }
-
-    // Accesseurs
     public function getTypeIconeAttribute()
     {
         $icones = [
@@ -64,8 +60,6 @@ class Notification extends Model
         ];
         return $badges[$this->type] ?? 'secondary';
     }
-
-    // Scopes
     public function scopeNonLues($query)
     {
         return $query->where('lu', false);
@@ -85,8 +79,6 @@ class Notification extends Model
     {
         return $query->where('type', $type);
     }
-
-    // Méthodes utilitaires
     public function marquerCommeLue()
     {
         $this->update(['lu' => true]);

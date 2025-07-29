@@ -26,6 +26,7 @@ class NotificationMail extends Mailable
         $this->url = $url;
         $this->subject = $this->getSubjectByType($type);
     }
+    
     public function build()
     {
         return $this->subject($this->subject)
@@ -40,9 +41,11 @@ class NotificationMail extends Mailable
                         'subject' => $this->subject
                     ]);
     }
+    
     private function getSubjectByType($type)
     {
         $subjects = [
+            // Notifications de tâches existantes
             'tache_assignee' => 'Nouvelle tâche assignée',
             'tache_en_revision' => 'Tâche en révision',
             'tache_validee' => 'Tâche validée',
@@ -50,18 +53,32 @@ class NotificationMail extends Mailable
             'document_ajoute' => 'Nouveau document ajouté',
             'equipe_ajoutee' => 'Ajouté à une équipe',
             'equipe_retiree' => 'Retiré d\'une équipe',
-            'ressource_demandee' => 'Demande de ressource',
-            'ressource_reponse' => 'Réponse à votre demande de ressource',
             'commentaire_ajoute' => 'Nouveau commentaire',
             'compte_cree' => 'Bienvenue ! Votre compte a été créé',
             'statut_change' => 'Changement de statut d\'une tâche',
-            'test' => 'Test de notification email'
+            'test' => 'Test de notification email',
+            'alerte_echeance' => 'Alerte échéance d\'une tâche',
+            'delai_depasse' => 'Tâche en retard',
+
+            // ====== NOUVELLES NOTIFICATIONS RESSOURCES ======
+            'ressource_demandee' => '📦 Nouvelle demande de ressource',
+            'ressource_reponse' => '✉️ Réponse à votre demande de ressource',
+            'ressource_update' => '🔄 Mise à jour de ressource',
+            'ressource_admin_update' => '👨‍💼 Gestion de ressource (Admin)',
+            'stock_critique' => '⚠️ Alerte stock critique',
+            'stock_insuffisant' => '❌ Stock insuffisant',
+            'ressource_assignee' => '🎯 Ressource assignée',
+            'ressource_retournee' => '↩️ Ressource retournée',
+            'ressource_expiration' => '⏰ Ressource bientôt à retourner'
         ];
+        
         return $subjects[$type] ?? 'Nouvelle notification';
     }
+    
     private function getTypeIcon()
     {
         $icones = [
+            // Icônes existantes
             'tache_assignee' => '✅',
             'tache_en_revision' => '👀',
             'tache_validee' => '✅',
@@ -69,18 +86,32 @@ class NotificationMail extends Mailable
             'document_ajoute' => '📄',
             'equipe_ajoutee' => '👥',
             'equipe_retiree' => '👤',
-            'ressource_demandee' => '📦',
-            'ressource_reponse' => '↩️',
             'commentaire_ajoute' => '💬',
             'compte_cree' => '🎉',
             'statut_change' => '🔄',
-            'test' => '🧪'
+            'test' => '🧪',
+            'alerte_echeance' => '⏰',
+            'delai_depasse' => '⏱️',
+
+            // ====== NOUVELLES ICÔNES RESSOURCES ======
+            'ressource_demandee' => '📦',
+            'ressource_reponse' => '✉️',
+            'ressource_update' => '🔄',
+            'ressource_admin_update' => '👨‍💼',
+            'stock_critique' => '⚠️',
+            'stock_insuffisant' => '❌',
+            'ressource_assignee' => '🎯',
+            'ressource_retournee' => '↩️',
+            'ressource_expiration' => '⏰'
         ];
+        
         return $icones[$this->type] ?? '🔔';
     }
+    
     private function getTypeColor()
     {
         $colors = [
+            // Couleurs existantes
             'tache_assignee' => '#28a745',
             'tache_en_revision' => '#ffc107',
             'tache_validee' => '#28a745',
@@ -88,13 +119,76 @@ class NotificationMail extends Mailable
             'document_ajoute' => '#17a2b8',
             'equipe_ajoutee' => '#007bff',
             'equipe_retiree' => '#6c757d',
-            'ressource_demandee' => '#ffc107',
-            'ressource_reponse' => '#17a2b8',
             'commentaire_ajoute' => '#007bff',
             'compte_cree' => '#28a745',
             'statut_change' => '#fd7e14',
-            'test' => '#17a2b8'
+            'alerte_echeance' => '#ffc107',
+            'delai_depasse' => '#dc3545',
+            'test' => '#17a2b8',
+
+            // ====== NOUVELLES COULEURS RESSOURCES ======
+            'ressource_demandee' => '#007bff',      // Bleu - nouvelle demande
+            'ressource_reponse' => '#28a745',       // Vert - réponse positive
+            'ressource_update' => '#fd7e14',        // Orange - mise à jour
+            'ressource_admin_update' => '#6f42c1',  // Violet - action admin
+            'stock_critique' => '#ffc107',          // Jaune - attention
+            'stock_insuffisant' => '#dc3545',       // Rouge - alerte
+            'ressource_assignee' => '#20c997',      // Turquoise - assignation
+            'ressource_retournee' => '#6c757d',     // Gris - retour
+            'ressource_expiration' => '#fd7e14'     // Orange - expiration
         ];
+        
         return $colors[$this->type] ?? '#6c757d';
+    }
+
+    /**
+     * Obtenir le template d'email selon le type (pour personnalisation future)
+     */
+    public function getTemplate()
+    {
+        // Types nécessitant un template spécial
+        $specialTemplates = [
+            'ressource_demandee',
+            'ressource_reponse',
+            'stock_critique',
+            'stock_insuffisant'
+        ];
+
+        if (in_array($this->type, $specialTemplates)) {
+            return 'notifications.ressource-notification';
+        }
+
+        return 'notifications.notification';
+    }
+
+    /**
+     * Obtenir la priorité de l'email
+     */
+    public function getPriorite()
+    {
+        $hautePriorite = [
+            'stock_critique',
+            'stock_insuffisant',
+            'delai_depasse',
+            'ressource_reponse'
+        ];
+
+        return in_array($this->type, $hautePriorite) ? 'high' : 'normal';
+    }
+
+    /**
+     * Déterminer si l'email doit être envoyé immédiatement ou en différé
+     */
+    public function shouldSendImmediately()
+    {
+        $envoyerImmediat = [
+            'ressource_reponse',
+            'stock_critique',
+            'stock_insuffisant',
+            'tache_assignee',
+            'delai_depasse'
+        ];
+
+        return in_array($this->type, $envoyerImmediat);
     }
 }

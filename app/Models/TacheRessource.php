@@ -11,6 +11,8 @@ class TacheRessource extends Model
 
     protected $fillable = [
         'tache_id',
+        'ressource_disponible_id',
+        'est_personnalisee',
         'nom_ressource',
         'type_ressource',
         'description',
@@ -23,10 +25,12 @@ class TacheRessource extends Model
         'fourni_par',
         'date_demande',
         'date_reponse',
-        'commentaires'
+        'commentaires',
+        'quantite_fournie'
     ];
 
     protected $casts = [
+        'est_personnalisee' => 'boolean',
         'date_debut_souhaitee' => 'date',
         'date_fin_souhaitee' => 'date',
         'date_demande' => 'datetime',
@@ -51,19 +55,22 @@ class TacheRessource extends Model
         return $this->belongsTo(User::class, 'fourni_par');
     }
 
-    // Accesseurs
-    // Dans TacheRessource.php - Remplacer la méthode getStatutBadgeAttribute
+    public function ressourceDisponible()
+    {
+        return $this->belongsTo(RessourceDisponible::class, 'ressource_disponible_id');
+    }
 
-public function getStatutBadgeAttribute()
-{
-    $badges = [
-        'demandé' => 'warning',
-        'Accepté' => 'info',
-        'Refusé' => 'danger',
-        'Fourni' => 'success'
-    ];
-    return $badges[$this->statut] ?? 'secondary';
-}
+    // Accesseurs
+    public function getStatutBadgeAttribute()
+    {
+        $badges = [
+            'demandé' => 'warning',
+            'Accepté' => 'info',
+            'Refusé' => 'danger',
+            'Fourni' => 'success'
+        ];
+        return $badges[$this->statut] ?? 'secondary';
+    }
 
     public function getPrioriteBadgeAttribute()
     {
@@ -113,6 +120,34 @@ public function getStatutBadgeAttribute()
         return $icons[$this->priorite] ?? 'fas fa-minus';
     }
 
+    public function getTypeRessourceTextAttribute()
+    {
+        if ($this->est_personnalisee) {
+            return $this->type_ressource . ' (Personnalisée)';
+        }
+
+        if ($this->ressourceDisponible) {
+            $statut = $this->ressourceDisponible->est_disponible ? 'Disponible' : 'Indisponible';
+            return $this->type_ressource . ' (' . $statut . ')';
+        }
+
+        return $this->type_ressource;
+    }
+
+    public function getNomRessourceCompletAttribute()
+    {
+        if ($this->est_personnalisee) {
+            return $this->nom_ressource . ' (Demande personnalisée)';
+        }
+
+        if ($this->ressourceDisponible) {
+            $statut = $this->ressourceDisponible->est_disponible ? 'Disponible' : 'Indisponible';
+            return $this->nom_ressource . ' (' . $statut . ')';
+        }
+
+        return $this->nom_ressource;
+    }
+
     // Scopes
     public function scopeWithStatus($query, $status)
     {
@@ -137,5 +172,59 @@ public function getStatutBadgeAttribute()
     public function scopeProvidedBy($query, $userId)
     {
         return $query->where('fourni_par', $userId);
+    }
+
+    public function scopePersonnalisees($query)
+    {
+        return $query->where('est_personnalisee', true);
+    }
+
+    public function scopePredefinis($query)
+    {
+        return $query->where('est_personnalisee', false);
+    }
+
+    // Méthodes
+    public function estDisponible()
+    {
+        if ($this->est_personnalisee) {
+            return null; // Les ressources personnalisées n'ont pas de statut de disponibilité
+        }
+
+        return $this->ressourceDisponible ? $this->ressourceDisponible->est_disponible : false;
+    }
+
+    public function getInfosRessource()
+    {
+        if ($this->est_personnalisee) {
+            return [
+                'nom' => $this->nom_ressource,
+                'type' => $this->type_ressource,
+                'description' => $this->description,
+                'est_personnalisee' => true,
+                'disponibilite' => 'N/A'
+            ];
+        }
+
+        if ($this->ressourceDisponible) {
+            return [
+                'nom' => $this->ressourceDisponible->nom_ressource,
+                'type' => $this->ressourceDisponible->type_ressource,
+                'description' => $this->ressourceDisponible->description,
+                'quantite_totale' => $this->ressourceDisponible->quantite_totale,
+                'quantite_disponible' => $this->ressourceDisponible->quantite_disponible,
+                'localisation' => $this->ressourceDisponible->localisation,
+                'est_personnalisee' => false,
+                'disponibilite' => $this->ressourceDisponible->statut_disponibilite
+            ];
+        }
+
+        return [
+            'nom' => $this->nom_ressource,
+            'type' => $this->type_ressource,
+            'description' => $this->description,
+            'est_personnalisee' => false,
+            'disponibilite' => 'Inconnue'
+        ];
     }
 }

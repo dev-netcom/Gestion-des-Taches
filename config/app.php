@@ -80,7 +80,13 @@ return [
     |
     */
 
-    'locale' => 'en',
+    'locale' => 'fr',
+
+    // Langue de fallback
+    'fallback_locale' => 'fr',
+
+    // Langues disponibles
+    'available_locales' => ['fr', 'ar'],
 
     /*
     |--------------------------------------------------------------------------
