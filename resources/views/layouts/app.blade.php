@@ -749,7 +749,7 @@
                 <div class="col-md-6 text-end">
                     <div class="text-muted">
                         <i class="fas fa-code me-2"></i>
-                        Développé par cheikh
+                        Développé par U.D NetCom
                     </div>
                 </div>
             </div>

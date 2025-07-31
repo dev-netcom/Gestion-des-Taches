@@ -440,13 +440,4 @@ class AdminController extends Controller
 
         return response()->json(['ressources' => $ressources]);
     }
-
-    /**
-     * Gestion des spécialités/départements (extension future)
-     */
-    public function specialites()
-    {
-        // Pour une évolution future : gestion des départements, équipes, etc.
-        return view('admin.specialites.index');
-    }
 }
