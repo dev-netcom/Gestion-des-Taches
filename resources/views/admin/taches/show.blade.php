@@ -29,9 +29,6 @@
                         <button class="btn btn-info" onclick="imprimerTache()">
                             <i class="fas fa-print"></i> Imprimer
                         </button>
-                        <button class="btn btn-warning" onclick="changeStatus({{ $tache->id }}, '{{ addslashes($tache->nom) }}')">
-                            <i class="fas fa-edit"></i> Forcer statut
-                        </button>
                     </div>
                 </div>
             </div>
@@ -282,10 +279,6 @@
                 </div>
                 <div class="card-body">
                     <div class="d-grid gap-2">
-                        <button class="btn btn-warning btn-sm" 
-                                onclick="changeStatus({{ $tache->id }}, '{{ addslashes($tache->nom) }}')">
-                            <i class="fas fa-edit"></i> Forcer changement statut
-                        </button>
                         <a href="{{ route('taches.show', $tache) }}" 
                            class="btn btn-outline-primary btn-sm">
                             <i class="fas fa-external-link-alt"></i> Ouvrir en vue utilisateur
@@ -311,10 +304,6 @@
             <form method="POST" id="changeStatusForm">
                 @csrf
                 @method('PATCH')
-                <div class="modal-header">
-                    <h5 class="modal-title">Forcer le Changement de Statut</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
                 <div class="modal-body">
                     <div class="alert alert-warning">
                         <i class="fas fa-exclamation-triangle"></i>
